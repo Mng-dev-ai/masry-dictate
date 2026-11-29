@@ -13,6 +13,15 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$products/MasryDictate" "$app/Contents/MacOS/"
 cp -R "$products"/*.bundle "$app/Contents/Resources/"
+# Swift 6.2 code links libswiftCompatibilitySpan, which macOS only ships from 26 on. Bundle the toolchain's
+# back-deployment copy (as Xcode does for app targets) so macOS 14-15 can launch the app; the binary's
+# /usr/lib/swift rpath still prefers the system copy where it exists.
+span=$(find "$(dirname "$(xcrun --find swiftc)")/../lib" -path "*/macosx/libswiftCompatibilitySpan.dylib" | head -1)
+mkdir -p "$app/Contents/Frameworks"
+cp "$span" "$app/Contents/Frameworks/"
+install_name_tool -add_rpath @executable_path/../Frameworks "$app/Contents/MacOS/MasryDictate" 2>/dev/null
+codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY:-Apple Development}" \
+    "$app/Contents/Frameworks/libswiftCompatibilitySpan.dylib"
 iconset=".build/AppIcon.iconset"
 rm -rf "$iconset"
 swift assets/make_icon.swift "$iconset"
