@@ -5,7 +5,11 @@ import MasryEngine
 
 let sentences = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
     .split(separator: "\n").map(String.init)
-let dictation = try await Dictation(models: FileManager.default.homeDirectoryForCurrentUser.appending(path: "models"))
+let models = try await ModelStore.download { stage, progress in
+    print(String(format: "\rDownloading %@: %.0f%%", stage, progress.fractionCompleted * 100), terminator: "")
+}
+print()
+let dictation = try await Dictation(models: models)
 try await dictation.warmUp()
 
 let start = Date()

@@ -5,7 +5,6 @@ import ServiceManagement
 
 private let noTranslation = "Egyptian Arabic (no translation)"
 private let languages = [noTranslation] + translationTargets.map(\.key)
-private let modelsDirectory = FileManager.default.homeDirectoryForCurrentUser.appending(path: "models")
 private let targetDefaultsKey = "target"
 private let historyDefaultsKey = "history"
 private let historyLimit = 10
@@ -16,6 +15,8 @@ struct AppError: LocalizedError {
 }
 
 private enum ModelState {
+    case needsDownload
+    case downloading
     case loading
     case ready(Dictation)
     case failed(String)
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var models = ModelState.loading
     private let recorder = Recorder()
     private let overlay = Overlay()
+    private let setupWindow = SetupWindow()
     private var meterTimer: Timer?
     private var hotKey: HotKey?
     private var isRecording = false
@@ -50,7 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
-        Task { await loadModels() }
+        setupWindow.onDownload = { [weak self] in Task { await self?.downloadModels() } }
+        Task { await prepareModels() }
         hotKey = HotKey(onPress: { [weak self] in self?.startRecording() },
                         onRelease: { [weak self] in self?.stopRecording() },
                         onInterrupt: { [weak self] in self?.cancelRecording() })
@@ -147,9 +150,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rebuildRecentMenu()
     }
 
-    private func loadModels() async {
+    private func prepareModels() async {
+        guard let paths = await ModelStore.local() else {
+            models = .needsDownload
+            refreshStatus()
+            setupWindow.show()
+            return
+        }
+        await loadModels(paths)
+    }
+
+    private func downloadModels() async {
+        models = .downloading
+        refreshStatus()
         do {
-            let dictation = try await Dictation(models: modelsDirectory)
+            let paths = try await ModelStore.download { [weak self] stage, progress in
+                self?.setupWindow.update(stage: stage, progress: progress)
+            }
+            setupWindow.close()
+            models = .loading
+            refreshStatus()
+            await loadModels(paths)
+        } catch {
+            models = .needsDownload
+            setupWindow.showFailure(error)
+            refreshStatus()
+        }
+    }
+
+    @objc private func showSetup() {
+        setupWindow.show()
+    }
+
+    private func loadModels(_ paths: ModelStore.Paths) async {
+        do {
+            let dictation = try await Dictation(models: paths)
             try await dictation.warmUp()
             models = .ready(dictation)
         } catch {
@@ -219,6 +254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refreshStatus() {
         let (symbol, text): (String, String)
         switch models {
+        case .needsDownload: (symbol, text) = ("arrow.down.circle", "Models not downloaded. Set Up…")
+        case .downloading: (symbol, text) = ("arrow.down.circle", "Downloading models…")
         case .loading: (symbol, text) = ("hourglass", "Loading models…")
         case .failed(let reason): (symbol, text) = ("exclamationmark.triangle", reason)
         case .ready where isRecording: (symbol, text) = ("mic.fill", "Listening…")
@@ -227,6 +264,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: text)
         statusLine.title = text
+        if case .needsDownload = models {
+            statusLine.target = self
+            statusLine.action = #selector(showSetup)
+        } else {
+            statusLine.action = nil
+        }
         if !isRecording {
             inFlight > 0 ? overlay.showWorking() : overlay.hide()
         }

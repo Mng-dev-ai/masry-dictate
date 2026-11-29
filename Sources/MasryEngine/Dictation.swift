@@ -25,10 +25,10 @@ public actor Dictation {
     private let asr: CohereTranscribeModel
     private let translator: ModelContainer
 
-    public init(models: URL) async throws {
-        asr = try CohereTranscribeModel.fromDirectory(models.appending(path: "cohere-transcribe-arabic-mlx-8bit"))
+    public init(models: ModelStore.Paths) async throws {
+        asr = try CohereTranscribeModel.fromDirectory(models.speech)
         translator = try await LLMModelFactory.shared.loadContainer(
-            from: models.appending(path: "nile-chat-12b-4bit"),
+            from: models.translator,
             using: #huggingFaceTokenizerLoader()
         )
     }

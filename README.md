@@ -8,15 +8,16 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
   ([majentik/cohere-transcribe-arabic-07-2026-MLX-8bit](https://huggingface.co/majentik/cohere-transcribe-arabic-07-2026-MLX-8bit))
   via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift).
 - **Translation:** [Nile-Chat 12B](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B) (Egyptian-Arabic Gemma 3),
-  converted to 4-bit MLX with [training/convert_nilechat_colab.ipynb](training/convert_nilechat_colab.ipynb), via
+  converted to 4-bit MLX ([Mng-dev-ai/Nile-Chat-12B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-12B-MLX-4bit),
+  made with [training/convert_nilechat_colab.ipynb](training/convert_nilechat_colab.ipynb)), via
   [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm). Output languages: English, French, German, Spanish,
   Italian, Portuguese, Japanese, or the Egyptian Arabic transcript itself.
 
 ## Requirements
 
 - Apple Silicon Mac with 16 GB+ memory (the models use ~8.5 GB while loaded).
-- The two models in `~/models/cohere-transcribe-arabic-mlx-8bit` and `~/models/nile-chat-12b-4bit`.
-  The app does not download them yet.
+- About 10 GB of disk: on first launch the app downloads both models (~9 GB) from Hugging Face into
+  `~/Library/Application Support/Masry Dictate/Models`. An interrupted download resumes where it stopped.
 - Microphone and Accessibility permissions (Accessibility lets it paste into other apps).
 
 ## Build
@@ -37,7 +38,7 @@ Releases are built, signed with a Developer ID, notarized and published by
 ## Translation check
 
 `TranslatorEval` translates the 25 Egyptian test sentences in [eval/sentences.txt](eval/sentences.txt) with the
-app's own engine, to compare models or prompts:
+app's own engine, to compare models or prompts (it downloads the models first if they are missing):
 
 ```sh
 xcodebuild -scheme TranslatorEval -configuration Release -destination 'platform=macOS' \
