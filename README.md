@@ -4,36 +4,73 @@ A macOS menu-bar app for Egyptian Arabic dictation. Hold the right ⌘ key, spea
 transcript (or its translation) is typed at the cursor in any app. Everything runs on the Mac with
 [MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machine.
 
+## Install
+
+1. Download `Masry.Dictate.dmg` from the [latest release](https://github.com/Mng-dev-ai/masry-dictate/releases/latest),
+   open it and drag **Masry Dictate** to **Applications**. The app is signed and notarized by Apple.
+2. Open it. A setup window downloads the two models (about 9 GB) once, with progress. If the download stops, click
+   **Retry** and it resumes where it left off. Closing the window is fine: the menu-bar item reopens it.
+3. Allow the **microphone** when macOS asks.
+4. Turn on **Accessibility** so it can type into other apps: System Settings → Privacy & Security → Accessibility →
+   enable Masry Dictate. Without it, results go to the clipboard and the app tells you so.
+
+### Requirements
+
+- Apple Silicon Mac (M1 or later) on macOS 14 or later.
+- 16 GB of memory or more: both models stay loaded (~8.5 GB) so each dictation takes about a second.
+- About 10 GB of free disk for the models, stored in `~/Library/Application Support/Masry Dictate/Models`.
+
+## Use
+
+- **Dictate:** click into any text field, hold **right ⌘**, speak, and let go. A small pill near the pointer shows a
+  level meter while you speak and "Translating" while it works; the result is pasted at the cursor and your
+  clipboard is restored. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still work.
+- **Output Language** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
+  "Egyptian Arabic (no translation)" to get the transcript itself.
+- **Recent:** the last 10 results; click one to copy it. They are stored only on this Mac; **Clear History** removes
+  them.
+- **Open at Login:** start the app automatically.
+
+## How it works
+
 - **Speech → Arabic text:** Cohere Transcribe Arabic, 8-bit MLX
   ([majentik/cohere-transcribe-arabic-07-2026-MLX-8bit](https://huggingface.co/majentik/cohere-transcribe-arabic-07-2026-MLX-8bit))
   via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift).
-- **Translation:** [Nile-Chat 12B](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B) (Egyptian-Arabic Gemma 3),
-  converted to 4-bit MLX ([Mng-dev-ai/Nile-Chat-12B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-12B-MLX-4bit),
-  made with [training/convert_nilechat_colab.ipynb](training/convert_nilechat_colab.ipynb)), via
-  [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm). Output languages: English, French, German, Spanish,
-  Italian, Portuguese, Japanese, or the Egyptian Arabic transcript itself.
+- **Translation:** [Nile-Chat 12B](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B), a Gemma 3 model trained on
+  Egyptian Arabic, converted to 4-bit MLX
+  ([Mng-dev-ai/Nile-Chat-12B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-12B-MLX-4bit), made with
+  [training/convert_nilechat_colab.ipynb](training/convert_nilechat_colab.ipynb)) via
+  [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm). It is prompted in Egyptian Arabic
+  ("ترجم من المصري للإنجليزي:"), the format it was trained on; English instructions make it echo the input.
+  Nile-Chat is licensed under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
 
-## Requirements
+## Build from source
 
-- Apple Silicon Mac with 16 GB+ memory (the models use ~8.5 GB while loaded).
-- About 10 GB of disk: on first launch the app downloads both models (~9 GB) from Hugging Face into
-  `~/Library/Application Support/Masry Dictate/Models`. An interrupted download resumes where it stopped.
-- Microphone and Accessibility permissions (Accessibility lets it paste into other apps).
-
-## Build
-
-Xcode 27 (Swift 6.3+ is required by mlx-audio-swift).
+Xcode 27 (mlx-audio-swift needs Swift 6.3+).
 
 ```sh
 ./build.sh            # build/Masry Dictate.app, signed with your "Apple Development" certificate
 ./make_installer.sh   # build/Masry Dictate.dmg (drag to Applications)
 ```
 
-`build.sh` uses `xcodebuild` rather than `swift build`, because only Xcode compiles MLX's Metal shaders.
-`SIGN_IDENTITY` overrides the signing certificate.
+- `build.sh` uses `xcodebuild` rather than `swift build`, because only Xcode compiles MLX's Metal shaders.
+- `SIGN_IDENTITY` overrides the signing certificate. Builds use the hardened runtime and the microphone entitlement
+  in `MasryDictate.entitlements`.
+- `build.sh` bundles the toolchain's `libswiftCompatibilitySpan.dylib`, which macOS only ships from 26 on, so the app
+  also launches on macOS 14–15.
 
-Releases are built, signed with a Developer ID, notarized and published by
-[.github/workflows/release.yml](.github/workflows/release.yml) on `v*` tags.
+## Release
+
+Bump `CFBundleShortVersionString` (and `CFBundleVersion`) in `build.sh`, commit, then tag and push:
+
+```sh
+git tag -a v0.2.0 -m "Masry Dictate 0.2.0" && git push origin v0.2.0
+```
+
+[.github/workflows/release.yml](.github/workflows/release.yml) builds on the `xcode-27` runner, signs with the
+Developer ID from the `APPLE_*` repository secrets, notarizes and staples the DMG, checks Gatekeeper accepts it,
+and publishes the GitHub release. Run it by hand (`gh workflow run release.yml`) to do everything except publish;
+the DMG is then attached to the run.
 
 ## Translation check
 
@@ -48,7 +85,7 @@ xcodebuild -scheme TranslatorEval -configuration Release -destination 'platform=
 
 ## Layout
 
-- `Sources/MasryEngine`: loads both models and runs dictation (`Dictation` actor).
-- `Sources/MasryDictate`: the menu-bar app (hotkey, recorder, overlay, paste, history, open at login).
+- `Sources/MasryEngine`: downloads/finds the models (`ModelStore`) and runs dictation (`Dictation` actor).
+- `Sources/MasryDictate`: the menu-bar app (setup window, hotkey, recorder, overlay, paste, history, open at login).
 - `Sources/TranslatorEval`: the translation check above.
 - `assets/make_icon.swift`: draws the app icon at build time.
