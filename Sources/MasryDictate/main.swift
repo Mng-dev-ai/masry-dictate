@@ -6,6 +6,8 @@ import ServiceManagement
 private let noTranslation = "Egyptian Arabic (no translation)"
 private let languages = [noTranslation] + translationTargets.map(\.key)
 private let targetDefaultsKey = "target"
+private let translatorDefaultsKey = "translator"
+private let defaultTranslatorTitle = "Nile-Chat 12B (4-bit)"
 private let historyDefaultsKey = "history"
 private let historyLimit = 10
 
@@ -27,8 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let recentMenu = NSMenu()
+    private let translatorMenu = NSMenu()
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
     private var models = ModelState.loading
+    private var defaultTranslator: URL?
     private let recorder = Recorder()
     private let overlay = Overlay()
     private let setupWindow = SetupWindow()
@@ -43,6 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return saved.flatMap { languages.contains($0) ? $0 : nil } ?? "English"
         }
         set { UserDefaults.standard.set(newValue, forKey: targetDefaultsKey) }
+    }
+
+    /// Folder name in `ModelStore.translatorsDirectory`; nil is the downloaded Nile-Chat 12B.
+    private var translatorName: String? {
+        get { UserDefaults.standard.string(forKey: translatorDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: translatorDefaultsKey) }
     }
 
     private var history: [String] {
@@ -80,6 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         languageItem.submenu = languageMenu
         menu.addItem(languageItem)
 
+        let translatorItem = NSMenuItem(title: "Translation Model", action: nil, keyEquivalent: "")
+        translatorItem.submenu = translatorMenu
+        menu.addItem(translatorItem)
+        rebuildTranslatorMenu()
+
         let recentItem = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
         recentItem.submenu = recentMenu
         menu.addItem(recentItem)
@@ -99,8 +114,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sender.menu?.items.forEach { $0.state = $0 === sender ? .on : .off }
     }
 
+    private func rebuildTranslatorMenu() {
+        translatorMenu.removeAllItems()
+        for folder in [nil] + ModelStore.localTranslators() {
+            let title = folder?.lastPathComponent ?? defaultTranslatorTitle
+            let item = NSMenuItem(title: title, action: #selector(selectTranslator(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = folder
+            item.state = folder?.lastPathComponent == translatorName ? .on : .off
+            translatorMenu.addItem(item)
+        }
+    }
+
+    @objc private func selectTranslator(_ sender: NSMenuItem) {
+        let folder = sender.representedObject as? URL
+        guard folder?.lastPathComponent != translatorName else { return }
+        guard !isRecording, case .ready(let dictation) = models, let defaultTranslator else { return NSSound.beep() }
+        models = .loading
+        refreshStatus()
+        Task {
+            do {
+                try await dictation.replaceTranslator(with: folder ?? defaultTranslator)
+                translatorName = folder?.lastPathComponent
+            } catch {
+                show(error: error)
+            }
+            models = .ready(dictation)
+            refreshStatus()
+        }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        rebuildTranslatorMenu()
     }
 
     @objc private func toggleOpenAtLogin() {
@@ -183,8 +229,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func loadModels(_ paths: ModelStore.Paths) async {
+        defaultTranslator = paths.translator
+        let chosen = ModelStore.localTranslators().first { $0.lastPathComponent == translatorName }
+        if chosen == nil { translatorName = nil }
         do {
-            let dictation = try await Dictation(models: paths)
+            let dictation = try await Dictation(
+                models: ModelStore.Paths(speech: paths.speech, translator: chosen ?? paths.translator))
             try await dictation.warmUp()
             models = .ready(dictation)
         } catch {

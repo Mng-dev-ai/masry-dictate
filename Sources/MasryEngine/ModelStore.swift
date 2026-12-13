@@ -17,6 +17,15 @@ public enum ModelStore {
     public static let downloadSize = "about 9 GB"
     public static let cacheDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appending(path: "Masry Dictate/Models")
+    public static let translatorsDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appending(path: "Masry Dictate/Translators")
+
+    /// Complete MLX models in `translatorsDirectory`, offered as alternative translators by folder name.
+    public static func localTranslators() -> [URL] {
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: translatorsDirectory, includingPropertiesForKeys: nil)) ?? []
+        return folders.filter(isComplete).sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
 
     private static let speechRepo = Repo.ID(rawValue: "majentik/cohere-transcribe-arabic-07-2026-MLX-8bit")!
     private static let translatorRepo = Repo.ID(rawValue: "Mng-dev-ai/Nile-Chat-12B-MLX-4bit")!

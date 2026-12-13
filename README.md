@@ -27,6 +27,9 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
   clipboard is restored. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still work.
 - **Output Language** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
   "Egyptian Arabic (no translation)" to get the transcript itself.
+- **Translation Model:** Nile-Chat 12B (4-bit) by default. Any MLX model folder you put in
+  `~/Library/Application Support/Masry Dictate/Translators` is listed by its folder name; picking one loads it in
+  place of the 12B.
 - **Recent:** the last 10 results; click one to copy it. They are stored only on this Mac; **Clear History** removes
   them.
 - **Open at Login:** start the app automatically.
