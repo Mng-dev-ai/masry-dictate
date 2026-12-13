@@ -83,6 +83,8 @@ xcodebuild -scheme TranslatorEval -configuration Release -destination 'platform=
 .build/xcode/Build/Products/Release/TranslatorEval eval/sentences.txt
 ```
 
+An optional second argument is a local MLX model directory to use as the translator instead of the app's Nile-Chat 12B.
+
 ## Layout
 
 - `Sources/MasryEngine`: downloads/finds the models (`ModelStore`) and runs dictation (`Dictation` actor).

@@ -7,6 +7,11 @@ public enum ModelStore {
     public struct Paths: Sendable {
         public let speech: URL
         public let translator: URL
+
+        public init(speech: URL, translator: URL) {
+            self.speech = speech
+            self.translator = translator
+        }
     }
 
     public static let downloadSize = "about 9 GB"

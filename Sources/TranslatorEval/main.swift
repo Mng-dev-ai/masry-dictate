@@ -1,14 +1,17 @@
 // Translates eval/sentences.txt with the app's own Dictation engine, to compare models and prompts.
-// Usage: TranslatorEval eval/sentences.txt
+// Usage: TranslatorEval eval/sentences.txt [translator-model-dir]
 import Foundation
 import MasryEngine
 
 let sentences = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
     .split(separator: "\n").map(String.init)
-let models = try await ModelStore.download { stage, progress in
+var models = try await ModelStore.download { stage, progress in
     print(String(format: "\rDownloading %@: %.0f%%", stage, progress.fractionCompleted * 100), terminator: "")
 }
 print()
+if CommandLine.arguments.count > 2 {
+    models = ModelStore.Paths(speech: models.speech, translator: URL(filePath: CommandLine.arguments[2]))
+}
 let dictation = try await Dictation(models: models)
 try await dictation.warmUp()
 
