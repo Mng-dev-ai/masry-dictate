@@ -1,62 +1,94 @@
 import Foundation
 import HuggingFace
 
-/// Downloads the two models from Hugging Face into the app's Application Support folder and finds them there.
-/// Files live in a Hugging Face cache, so an interrupted download resumes instead of starting over.
-public enum ModelStore {
-    public struct Paths: Sendable {
-        public let speech: URL
-        public let translator: URL
+/// A translation model the app offers. Sizes are in GB of 2^30 bytes; memory, measured while running, includes
+/// the speech model.
+public struct TranslatorModel: Sendable, Equatable {
+    public enum Verdict: Sendable, Equatable {
+        case recommended
+        case suitable
+        case maySlow
+        case notSuitable
+    }
 
-        public init(speech: URL, translator: URL) {
-            self.speech = speech
-            self.translator = translator
+    public let name: String
+    public let repo: String
+    public let downloadGB: Double
+    public let memoryGB: Double
+    public let summary: String
+
+    public static let catalog = [
+        TranslatorModel(
+            name: "Nile-Chat 12B", repo: "Mng-dev-ai/Nile-Chat-12B-MLX-4bit", downloadGB: 6.2, memoryGB: 9.0,
+            summary: "Best quality · about 1 s per sentence"),
+        TranslatorModel(
+            name: "Nile-Chat 4B (8-bit)", repo: "Mng-dev-ai/Nile-Chat-4B-MLX-8bit", downloadGB: 3.9, memoryGB: 6.6,
+            summary: "Good quality, sometimes drops part of a sentence · about 0.4 s per sentence"),
+        TranslatorModel(
+            name: "Nile-Chat 4B (4-bit)", repo: "Mng-dev-ai/Nile-Chat-4B-MLX-4bit", downloadGB: 2.1, memoryGB: 4.7,
+            summary: "Good quality, sometimes drops part of a sentence · about 0.3 s per sentence"),
+    ]
+
+    /// Each catalog model's fit on a Mac with `memoryGB` of RAM, in catalog order: needing at most 60% of it is
+    /// suitable (the first such model recommended), at most 75% may be slow.
+    public static func verdicts(memoryGB: Double) -> [Verdict] {
+        var recommended = false
+        return catalog.map { model in
+            if model.memoryGB <= memoryGB * 0.6 {
+                defer { recommended = true }
+                return recommended ? .suitable : .recommended
+            }
+            return model.memoryGB <= memoryGB * 0.75 ? .maySlow : .notSuitable
         }
     }
+}
 
-    public static let downloadSize = "about 9 GB"
+/// Downloads the speech model and translation models from Hugging Face into the app's Application Support folder
+/// and finds them there. Files live in a Hugging Face cache, so an interrupted download resumes instead of starting
+/// over.
+public enum ModelStore {
     public static let cacheDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appending(path: "Masry Dictate/Models")
-    public static let translatorsDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appending(path: "Masry Dictate/Translators")
-
-    /// Complete MLX models in `translatorsDirectory`, offered as alternative translators by folder name.
-    public static func localTranslators() -> [URL] {
-        let folders = (try? FileManager.default.contentsOfDirectory(
-            at: translatorsDirectory, includingPropertiesForKeys: nil)) ?? []
-        return folders.filter(isComplete).sorted { $0.lastPathComponent < $1.lastPathComponent }
-    }
 
     private static let speechRepo = Repo.ID(rawValue: "majentik/cohere-transcribe-arabic-07-2026-MLX-8bit")!
-    private static let translatorRepo = Repo.ID(rawValue: "Mng-dev-ai/Nile-Chat-12B-MLX-4bit")!
     // Only what the Swift loaders read; the speech repo also ships Python code and docs.
     private static let speechFiles = ["*.json", "*.safetensors", "tokenizer.model"]
     private static let translatorFiles = ["*.json", "*.safetensors", "*.jinja"]
 
-    /// The downloaded models, or nil when either is missing or incomplete. Works offline.
-    public static func local() async -> Paths? {
-        let client = makeClient()
-        guard
-            let speech = try? await client.downloadSnapshot(of: speechRepo, matching: speechFiles, localFilesOnly: true),
-            let translator = try? await client.downloadSnapshot(
-                of: translatorRepo, matching: translatorFiles, localFilesOnly: true),
-            isComplete(speech), isComplete(translator)
-        else { return nil }
-        return Paths(speech: speech, translator: translator)
+    /// The downloaded speech model, or nil when it is missing or incomplete. Works offline.
+    public static func localSpeech() async -> URL? {
+        await local(speechRepo, matching: speechFiles)
     }
 
-    /// Downloads whatever is missing; `progress` gets a stage label and that stage's byte progress.
-    public static func download(
-        progress: @escaping @MainActor @Sendable (String, Progress) -> Void
-    ) async throws -> Paths {
-        let client = makeClient()
-        let speech = try await client.downloadSnapshot(of: speechRepo, matching: speechFiles) {
-            progress("speech model (1 of 2)", $0)
-        }
-        let translator = try await client.downloadSnapshot(of: translatorRepo, matching: translatorFiles) {
-            progress("translator (2 of 2)", $0)
-        }
-        return Paths(speech: speech, translator: translator)
+    public static func downloadSpeech(progress: @escaping @MainActor @Sendable (Progress) -> Void) async throws -> URL {
+        try await makeClient().downloadSnapshot(of: speechRepo, matching: speechFiles, progressHandler: progress)
+    }
+
+    /// The downloaded translator, or nil when it is missing or incomplete. Works offline.
+    public static func localTranslator(_ model: TranslatorModel) async -> URL? {
+        await local(Repo.ID(rawValue: model.repo)!, matching: translatorFiles)
+    }
+
+    /// Downloads whatever of the translator is missing; cancelling the task stops it, and a later call resumes.
+    public static func downloadTranslator(
+        _ model: TranslatorModel,
+        progress: @escaping @MainActor @Sendable (Progress) -> Void
+    ) async throws -> URL {
+        try await makeClient().downloadSnapshot(
+            of: Repo.ID(rawValue: model.repo)!, matching: translatorFiles, progressHandler: progress)
+    }
+
+    public static func deleteTranslator(_ model: TranslatorModel) throws {
+        let cache = HubCache(cacheDirectory: cacheDirectory)
+        try FileManager.default.removeItem(at: cache.repoDirectory(repo: Repo.ID(rawValue: model.repo)!, kind: .model))
+    }
+
+    private static func local(_ repo: Repo.ID, matching files: [String]) async -> URL? {
+        guard
+            let model = try? await makeClient().downloadSnapshot(of: repo, matching: files, localFilesOnly: true),
+            isComplete(model)
+        else { return nil }
+        return model
     }
 
     private static func makeClient() -> HubClient {

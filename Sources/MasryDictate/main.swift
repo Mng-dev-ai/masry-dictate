@@ -7,7 +7,6 @@ private let noTranslation = "Egyptian Arabic (no translation)"
 private let languages = [noTranslation] + translationTargets.map(\.key)
 private let targetDefaultsKey = "target"
 private let translatorDefaultsKey = "translator"
-private let defaultTranslatorTitle = "Nile-Chat 12B (4-bit)"
 private let historyDefaultsKey = "history"
 private let historyLimit = 10
 
@@ -25,17 +24,16 @@ private enum ModelState {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let recentMenu = NSMenu()
-    private let translatorMenu = NSMenu()
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
     private var models = ModelState.loading
-    private var defaultTranslator: URL?
     private let recorder = Recorder()
     private let overlay = Overlay()
-    private let setupWindow = SetupWindow()
+    private let settings = SettingsWindow()
+    private var translatorDownload: Task<Void, Never>?
     private var meterTimer: Timer?
     private var hotKey: HotKey?
     private var isRecording = false
@@ -49,8 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { UserDefaults.standard.set(newValue, forKey: targetDefaultsKey) }
     }
 
-    /// Folder name in `ModelStore.translatorsDirectory`; nil is the downloaded Nile-Chat 12B.
-    private var translatorName: String? {
+    /// Repo id of the chosen `TranslatorModel`.
+    private var translatorRepo: String? {
         get { UserDefaults.standard.string(forKey: translatorDefaultsKey) }
         set { UserDefaults.standard.set(newValue, forKey: translatorDefaultsKey) }
     }
@@ -62,7 +60,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
-        setupWindow.onDownload = { [weak self] in Task { await self?.downloadModels() } }
+        let state = settings.state
+        state.onRetrySpeech = { [weak self] in Task { await self?.downloadSpeech() } }
+        state.onSelect = { [weak self] in self?.select($0) }
+        state.onDownload = { [weak self] in self?.download($0) }
+        state.onCancelDownload = { [weak self] in self?.translatorDownload?.cancel() }
+        state.onDelete = { [weak self] in self?.delete($0) }
         Task { await prepareModels() }
         hotKey = HotKey(onPress: { [weak self] in self?.startRecording() },
                         onRelease: { [weak self] in self?.stopRecording() },
@@ -90,11 +93,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         languageItem.submenu = languageMenu
         menu.addItem(languageItem)
 
-        let translatorItem = NSMenuItem(title: "Translation Model", action: nil, keyEquivalent: "")
-        translatorItem.submenu = translatorMenu
-        menu.addItem(translatorItem)
-        rebuildTranslatorMenu()
-
         let recentItem = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
         recentItem.submenu = recentMenu
         menu.addItem(recentItem)
@@ -102,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         loginItem.target = self
         menu.addItem(loginItem)
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
 
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -114,39 +115,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sender.menu?.items.forEach { $0.state = $0 === sender ? .on : .off }
     }
 
-    private func rebuildTranslatorMenu() {
-        translatorMenu.removeAllItems()
-        for folder in [nil] + ModelStore.localTranslators() {
-            let title = folder?.lastPathComponent ?? defaultTranslatorTitle
-            let item = NSMenuItem(title: title, action: #selector(selectTranslator(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = folder
-            item.state = folder?.lastPathComponent == translatorName ? .on : .off
-            translatorMenu.addItem(item)
-        }
-    }
-
-    @objc private func selectTranslator(_ sender: NSMenuItem) {
-        let folder = sender.representedObject as? URL
-        guard folder?.lastPathComponent != translatorName else { return }
-        guard !isRecording, case .ready(let dictation) = models, let defaultTranslator else { return NSSound.beep() }
-        models = .loading
-        refreshStatus()
-        Task {
-            do {
-                try await dictation.replaceTranslator(with: folder ?? defaultTranslator)
-                translatorName = folder?.lastPathComponent
-            } catch {
-                show(error: error)
-            }
-            models = .ready(dictation)
-            refreshStatus()
-        }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(selectLanguage(_:)) || item.title == noTranslation || settings.state.inUse != nil
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        rebuildTranslatorMenu()
     }
 
     @objc private func toggleOpenAtLogin() {
@@ -197,50 +171,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func prepareModels() async {
-        guard let paths = await ModelStore.local() else {
-            models = .needsDownload
-            refreshStatus()
-            setupWindow.show()
-            return
+        for model in TranslatorModel.catalog {
+            settings.state.downloaded[model.repo] = await ModelStore.localTranslator(model)
         }
-        await loadModels(paths)
+        if let speech = await ModelStore.localSpeech() {
+            await loadModels(speech)
+        } else {
+            await downloadSpeech()
+        }
     }
 
-    private func downloadModels() async {
+    private func downloadSpeech() async {
         models = .downloading
+        settings.state.speech = .downloading(0)
         refreshStatus()
+        settings.show()
         do {
-            let paths = try await ModelStore.download { [weak self] stage, progress in
-                self?.setupWindow.update(stage: stage, progress: progress)
+            let speech = try await ModelStore.downloadSpeech { [weak self] progress in
+                self?.settings.state.speech = .downloading(progress.fractionCompleted)
             }
-            setupWindow.close()
             models = .loading
             refreshStatus()
-            await loadModels(paths)
+            await loadModels(speech)
         } catch {
             models = .needsDownload
-            setupWindow.showFailure(error)
+            settings.state.speech = .failed(error.localizedDescription)
             refreshStatus()
         }
     }
 
-    @objc private func showSetup() {
-        setupWindow.show()
+    @objc private func showSettings() {
+        settings.show()
     }
 
-    private func loadModels(_ paths: ModelStore.Paths) async {
-        defaultTranslator = paths.translator
-        let chosen = ModelStore.localTranslators().first { $0.lastPathComponent == translatorName }
-        if chosen == nil { translatorName = nil }
+    /// Loads the speech model, then the stored translator choice or else the first downloaded one.
+    private func loadModels(_ speech: URL) async {
+        settings.state.speech = .downloaded
         do {
-            let dictation = try await Dictation(
-                models: ModelStore.Paths(speech: paths.speech, translator: chosen ?? paths.translator))
-            try await dictation.warmUp()
+            let dictation = try await Dictation(speech: speech)
+            await dictation.warmUp()
+            let downloaded = TranslatorModel.catalog.compactMap { model in
+                settings.state.downloaded[model.repo].map { (model, $0) }
+            }
+            if let (model, folder) = downloaded.first(where: { $0.0.repo == translatorRepo }) ?? downloaded.first {
+                await use(model, at: folder, in: dictation)
+            }
             models = .ready(dictation)
         } catch {
             models = .failed("Models failed to load: \(error.localizedDescription)")
         }
         refreshStatus()
+    }
+
+    /// Loads `model` as the translator and stores the choice; on failure shows the error and keeps the previous one.
+    private func use(_ model: TranslatorModel, at folder: URL, in dictation: Dictation) async {
+        do {
+            try await dictation.replaceTranslator(with: folder)
+            settings.state.inUse = model.repo
+            translatorRepo = model.repo
+        } catch {
+            show(error: error)
+        }
+    }
+
+    private func select(_ model: TranslatorModel) {
+        guard !isRecording, case .ready(let dictation) = models, let folder = settings.state.downloaded[model.repo]
+        else { return NSSound.beep() }
+        models = .loading
+        refreshStatus()
+        Task {
+            await use(model, at: folder, in: dictation)
+            models = .ready(dictation)
+            refreshStatus()
+        }
+    }
+
+    private func download(_ model: TranslatorModel) {
+        settings.state.download = .init(repo: model.repo, fraction: 0)
+        translatorDownload = Task {
+            do {
+                settings.state.downloaded[model.repo] = try await ModelStore.downloadTranslator(model) { progress in
+                    self.settings.state.download?.fraction = progress.fractionCompleted
+                }
+                if settings.state.inUse == nil, case .ready = models { select(model) }
+            } catch is CancellationError {
+            } catch {
+                show(error: error)
+            }
+            settings.state.download = nil
+            translatorDownload = nil
+        }
+    }
+
+    private func delete(_ model: TranslatorModel) {
+        Task {
+            do {
+                if settings.state.inUse == model.repo, case .ready(let dictation) = models {
+                    try await dictation.replaceTranslator(with: nil)
+                    settings.state.inUse = nil
+                    translatorRepo = nil
+                }
+                try ModelStore.deleteTranslator(model)
+                settings.state.downloaded[model.repo] = nil
+            } catch {
+                show(error: error)
+            }
+        }
     }
 
     private func startRecording() {
@@ -304,8 +340,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refreshStatus() {
         let (symbol, text): (String, String)
         switch models {
-        case .needsDownload: (symbol, text) = ("arrow.down.circle", "Models not downloaded. Set Up…")
-        case .downloading: (symbol, text) = ("arrow.down.circle", "Downloading models…")
+        case .needsDownload: (symbol, text) = ("arrow.down.circle", "Speech model not downloaded. Settings…")
+        case .downloading: (symbol, text) = ("arrow.down.circle", "Downloading the speech model. Settings…")
         case .loading: (symbol, text) = ("hourglass", "Loading models…")
         case .failed(let reason): (symbol, text) = ("exclamationmark.triangle", reason)
         case .ready where isRecording: (symbol, text) = ("mic.fill", "Listening…")
@@ -314,12 +350,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: text)
         statusLine.title = text
-        if case .needsDownload = models {
+        switch models {
+        case .needsDownload, .downloading:
             statusLine.target = self
-            statusLine.action = #selector(showSetup)
-        } else {
+            statusLine.action = #selector(showSettings)
+        default:
             statusLine.action = nil
         }
+        if case .ready = models { settings.state.canSwitch = true } else { settings.state.canSwitch = false }
         if !isRecording {
             inFlight > 0 ? overlay.showWorking() : overlay.hide()
         }

@@ -8,17 +8,22 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 
 1. Download `Masry.Dictate.dmg` from the [latest release](https://github.com/Mng-dev-ai/masry-dictate/releases/latest),
    open it and drag **Masry Dictate** to **Applications**. The app is signed and notarized by Apple.
-2. Open it. A setup window downloads the two models (about 9 GB) once, with progress. If the download stops, click
-   **Retry** and it resumes where it left off. Closing the window is fine: the menu-bar item reopens it.
-3. Allow the **microphone** when macOS asks.
-4. Turn on **Accessibility** so it can type into other apps: System Settings → Privacy & Security → Accessibility →
+2. Open it. The Settings window opens and downloads the speech model (2.3 GB) once, with progress. If the download
+   stops, click **Retry** and it resumes where it left off. Closing the window is fine: **Settings…** (⌘,) in the
+   menu-bar menu reopens it.
+3. Optionally, download a translation model in Settings (see below). Without one, dictation types the Egyptian
+   Arabic transcript.
+4. Allow the **microphone** when macOS asks.
+5. Turn on **Accessibility** so it can type into other apps: System Settings → Privacy & Security → Accessibility →
    enable Masry Dictate. Without it, results go to the clipboard and the app tells you so.
 
 ### Requirements
 
 - Apple Silicon Mac (M1 or later) on macOS 14 or later.
-- 16 GB of memory or more: both models stay loaded (~8.5 GB) so each dictation takes about a second.
-- About 10 GB of free disk for the models, stored in `~/Library/Application Support/Masry Dictate/Models`.
+- 8 GB of memory runs the speech model with Nile-Chat 4B (4-bit); Nile-Chat 12B needs 16 GB. Settings shows which
+  translation models suit your Mac.
+- Free disk for the models, stored in `~/Library/Application Support/Masry Dictate/Models`: 2.3 GB for speech plus
+  2.1–6.2 GB per translation model.
 
 ## Use
 
@@ -26,10 +31,16 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
   level meter while you speak and "Translating" while it works; the result is pasted at the cursor and your
   clipboard is restored. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still work.
 - **Output Language** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
-  "Egyptian Arabic (no translation)" to get the transcript itself.
-- **Translation Model:** Nile-Chat 12B (4-bit) by default. Any MLX model folder you put in
-  `~/Library/Application Support/Masry Dictate/Translators` is listed by its folder name; picking one loads it in
-  place of the 12B.
+  "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model.
+- **Settings…** (⌘,): download, pick or delete a translation model. Each shows how much memory it needs and whether
+  it suits this Mac:
+
+  | Model | Download | Memory while running | |
+  |---|---|---|---|
+  | Nile-Chat 12B | 6.2 GB | 9.0 GB | best quality, about 1 s per sentence |
+  | Nile-Chat 4B (8-bit) | 3.9 GB | 6.6 GB | good quality, about 0.4 s per sentence |
+  | Nile-Chat 4B (4-bit) | 2.1 GB | 4.7 GB | good quality, about 0.3 s per sentence |
+
 - **Recent:** the last 10 results; click one to copy it. They are stored only on this Mac; **Clear History** removes
   them.
 - **Open at Login:** start the app automatically.
@@ -39,11 +50,14 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 - **Speech → Arabic text:** Cohere Transcribe Arabic, 8-bit MLX
   ([majentik/cohere-transcribe-arabic-07-2026-MLX-8bit](https://huggingface.co/majentik/cohere-transcribe-arabic-07-2026-MLX-8bit))
   via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift).
-- **Translation:** [Nile-Chat 12B](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B), a Gemma 3 model trained on
-  Egyptian Arabic, converted to 4-bit MLX
+- **Translation (optional):** [Nile-Chat](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B), Gemma 3 models trained
+  on Egyptian Arabic, converted to MLX: 12B 4-bit
   ([Mng-dev-ai/Nile-Chat-12B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-12B-MLX-4bit), made with
-  [training/convert_nilechat_colab.ipynb](training/convert_nilechat_colab.ipynb)) via
-  [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm). It is prompted in Egyptian Arabic
+  [training/convert_nilechat_colab.ipynb](training/convert_nilechat_colab.ipynb)), 4B 8-bit
+  ([Mng-dev-ai/Nile-Chat-4B-MLX-8bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-4B-MLX-8bit)) and 4B 4-bit
+  ([Mng-dev-ai/Nile-Chat-4B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-4B-MLX-4bit)), run via
+  [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm). None is bundled; you pick one in Settings. They are
+  prompted in Egyptian Arabic
   ("ترجم من المصري للإنجليزي:"), the format it was trained on; English instructions make it echo the input.
   Nile-Chat is licensed under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
 

@@ -20,42 +20,47 @@ public let translationTargets: KeyValuePairs<String, String> = [
     "Japanese": "للياباني",
 ]
 
-/// The speech model and the translator. An actor, so GPU work runs one request at a time off the main thread.
+/// The speech model and, optionally, a translator. An actor, so GPU work runs one request at a time off the main
+/// thread.
 public actor Dictation {
     private let asr: CohereTranscribeModel
-    private var translator: ModelContainer
+    private var translator: ModelContainer?
 
-    public init(models: ModelStore.Paths) async throws {
-        asr = try CohereTranscribeModel.fromDirectory(models.speech)
-        translator = try await Self.loadTranslator(from: models.translator)
+    public init(speech: URL) async throws {
+        asr = try CohereTranscribeModel.fromDirectory(speech)
     }
 
-    /// Loads and warms up the translator at `directory`, then swaps it in; the speech model stays loaded.
-    /// On failure the current translator stays.
-    public func replaceTranslator(with directory: URL) async throws {
-        let container = try await Self.loadTranslator(from: directory)
-        _ = try await Self.translate("أهلا", to: "English", with: container)
-        translator = container
+    /// Loads and warms up the translator at `directory`, then swaps it in; nil removes the translator. The speech
+    /// model stays loaded. On failure the current translator stays.
+    public func replaceTranslator(with directory: URL?) async throws {
+        if let directory {
+            let container = try await Self.loadTranslator(from: directory)
+            _ = try await Self.translate("أهلا", to: "English", with: container)
+            translator = container
+        } else {
+            translator = nil
+        }
         Memory.clearCache()
     }
 
-    /// The first run of each model compiles its GPU kernels (~9 s); do it before the user's first dictation.
-    public func warmUp() async throws {
+    /// The first run of the speech model compiles its GPU kernels; do it before the user's first dictation.
+    public func warmUp() {
         _ = asr.generate(audio: MLXArray.zeros([16_000]), generationParameters: STTGenerateParameters(language: "ar"))
-        _ = try await translate("أهلا", to: "English")
     }
 
-    /// Transcribes Egyptian Arabic speech, then translates it unless `target` is nil.
+    /// Transcribes Egyptian Arabic speech, then translates it unless `target` is nil or there is no translator.
     public func dictate(_ audio: URL, target: String?) async throws -> String {
         let (_, samples) = try loadAudioArray(from: audio, sampleRate: 16_000)
         let arabic = asr.generate(audio: samples, generationParameters: STTGenerateParameters(language: "ar"))
             .text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let target, !arabic.isEmpty else { return arabic }
-        return try await translate(arabic, to: target)
+        return try await translate(arabic, to: target) ?? arabic
     }
 
-    public func translate(_ arabic: String, to target: String) async throws -> String {
-        try await Self.translate(arabic, to: target, with: translator)
+    /// The translation, or nil when there is no translator.
+    public func translate(_ arabic: String, to target: String) async throws -> String? {
+        guard let translator else { return nil }
+        return try await Self.translate(arabic, to: target, with: translator)
     }
 
     private static func translate(_ arabic: String, to target: String, with translator: ModelContainer) async throws
