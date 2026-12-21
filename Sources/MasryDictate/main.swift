@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let overlay = Overlay()
     private let settings = SettingsWindow()
     private lazy var flow = DictationFlow(
-        keyLabel: HotKey.label, recorder: recorder, clipboard: NSPasteboard.general, poster: Paster(),
+        key: preferences.dictationKey, recorder: recorder, clipboard: NSPasteboard.general, poster: Paster(),
         apps: NSWorkspace.shared, clock: SystemClock()
     )
     private var modelDownload: Task<Void, Never>?
@@ -88,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         state.onDelete = { [weak self] in self?.delete($0) }
         state.onRetry = { [weak self] in self?.retry($0) }
         state.onSelectTarget = { [weak self] in self?.selectTarget($0) }
+        state.onSelectDictationKey = { [weak self] in self?.selectDictationKey($0) }
+        state.dictationKey = preferences.dictationKey
         state.onSetOpenAtLogin = { [weak self] in self?.setOpenAtLogin($0) }
         state.onAllowMicrophone = recorder.requestAccess
         state.onOpenMicrophoneSettings = { Self.openPrivacyPane("Privacy_Microphone") }
@@ -100,7 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         flow.onDeliver = { [weak self] in self?.history.append($0) }
         flow.onChange = { [weak self] in self?.refreshStatus() }
-        hotKey = HotKey(onPress: { [weak self] in self?.press() },
+        hotKey = HotKey(key: preferences.dictationKey,
+                        onPress: { [weak self] in self?.press() },
                         onRelease: { [weak self] in self?.release() },
                         onInterrupt: { [weak self] in self?.flow.interrupt() })
         state.permissions = Permissions(
@@ -123,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshPermissions()
         menu.removeAllItems()
         let state = MenuState(
-            status: status, keyLabel: HotKey.label, storedTarget: preferences.target,
+            status: status, key: preferences.dictationKey, storedTarget: preferences.target,
             translatorInUse: settings.state.translatorInUse != nil, languages: preferences.languages,
             history: settings.state.history, lastError: flow.lastError, historyError: settings.state.historyError
         )
@@ -246,6 +249,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func selectTarget(_ target: String?) {
         preferences.select(target: target, translatorInUse: settings.state.translatorInUse != nil)
         settings.state.storedTarget = preferences.target
+    }
+
+    /// Stores the key; the hotkey follows it from its next press.
+    private func selectDictationKey(_ key: DictationKey) {
+        preferences.dictationKey = key
+        settings.state.dictationKey = key
+        hotKey?.key = key
+        flow.key = key
     }
 
     private func prepareModels() async {

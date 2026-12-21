@@ -127,7 +127,7 @@ public struct MenuItem: Equatable, Sendable {
 /// What the status menu shows, top to bottom.
 public struct MenuState: Sendable {
     public var status: Status
-    public var keyLabel: String
+    public var key: DictationKey
     /// The stored output language; nil means Egyptian Arabic.
     public var storedTarget: String?
     public var translatorInUse: Bool
@@ -139,11 +139,11 @@ public struct MenuState: Sendable {
     public var historyError: String?
 
     public init(
-        status: Status, keyLabel: String, storedTarget: String?, translatorInUse: Bool, languages: [String],
+        status: Status, key: DictationKey, storedTarget: String?, translatorInUse: Bool, languages: [String],
         history: [HistoryEntry], lastError: String?, historyError: String?
     ) {
         self.status = status
-        self.keyLabel = keyLabel
+        self.key = key
         self.storedTarget = storedTarget
         self.translatorInUse = translatorInUse
         self.languages = languages
@@ -156,7 +156,7 @@ public struct MenuState: Sendable {
         var entries: [MenuEntry] = [
             .item(MenuItem(status.text, action: status.opens.map { .open($0) }, enabled: status.opens != nil))
         ]
-        if status == .ready { entries.append(.item(MenuItem("Hold \(keyLabel) and speak", enabled: false))) }
+        if status == .ready { entries.append(.item(MenuItem("Hold \(key.label) and speak", enabled: false))) }
         entries += [.separator, .item(outputItem), .item(MenuItem("Recent", submenu: recentEntries))]
         if let lastError {
             entries.append(.item(MenuItem(

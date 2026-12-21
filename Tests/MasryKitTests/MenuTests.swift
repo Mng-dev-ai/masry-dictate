@@ -5,7 +5,7 @@ import Testing
 private let languages = ["English", "French", "German", "Spanish", "Italian", "Portuguese", "Japanese"]
 
 private let ready = MenuState(
-    status: .ready, keyLabel: "right ⌘", storedTarget: "English", translatorInUse: true, languages: languages,
+    status: .ready, key: .rightCommand, storedTarget: "English", translatorInUse: true, languages: languages,
     history: [entry(String(repeating: "a", count: 61)), entry("أهلا")], lastError: nil, historyError: nil
 )
 

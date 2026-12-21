@@ -116,7 +116,8 @@ public final class DictationFlow {
     /// The full message of the last failed dictation, until a result is delivered.
     public private(set) var lastError: String?
 
-    private let keyLabel: String
+    /// The key the hint tells the user to hold.
+    public var key: DictationKey
     private let recorder: AudioRecorder
     private let clipboard: Clipboard
     private let poster: KeyPoster
@@ -130,10 +131,10 @@ public final class DictationFlow {
     private var pasting = false
 
     public init(
-        keyLabel: String, recorder: AudioRecorder, clipboard: Clipboard, poster: KeyPoster, apps: FrontmostAppLookup,
+        key: DictationKey, recorder: AudioRecorder, clipboard: Clipboard, poster: KeyPoster, apps: FrontmostAppLookup,
         clock: TimeSource
     ) {
-        self.keyLabel = keyLabel
+        self.key = key
         self.recorder = recorder
         self.clipboard = clipboard
         self.poster = poster
@@ -201,7 +202,7 @@ public final class DictationFlow {
         if recordingStart != nil {
             recordingStart = nil
             switch (recorder.stop(), models) {
-            case (.tooShort, _): show(.hint(key: keyLabel))
+            case (.tooShort, _): show(.hint(key: key.label))
             case (.audio(let audio), let models?):
                 jobs.append(Job(
                     audio: audio, keyUpDate: clock.now, target: target, models: models, destination: apps.frontmostPID

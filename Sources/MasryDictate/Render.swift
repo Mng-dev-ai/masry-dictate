@@ -35,8 +35,8 @@ enum Render {
     }
 
     private static func writePills(to directory: URL) throws {
-        let notices: [(String, Notice)] = [
-            ("hint", .hint(key: HotKey.label)),
+        let hints: [(String, Notice)] = DictationKey.allCases.map { ("hint-\($0.rawValue)", .hint(key: $0.label)) }
+        let notices: [(String, Notice)] = hints + [
             ("cancelled", .cancelled),
             ("no-text", .noText),
             ("failed", .failed),
@@ -123,7 +123,7 @@ enum Render {
 
     private static func writeMenus(to directory: URL) throws {
         let ready = MenuState(
-            status: .ready, keyLabel: HotKey.label, storedTarget: "English", translatorInUse: true,
+            status: .ready, key: .rightCommand, storedTarget: "English", translatorInUse: true,
             languages: translationTargets.map(\.key), history: historyFixture(count: 2, now: .now), lastError: nil,
             historyError: nil
         )
@@ -151,7 +151,11 @@ enum Render {
             ("last-error", lastError), ("downloading-42", downloading), ("models-failed", failed),
             ("accessibility-needed", accessibility), ("microphone-needed", microphone),
             ("recent-empty", recentEmpty), ("recent-full", recentFull), ("history-not-saved", historyError),
-        ]
+        ] + DictationKey.allCases.map { key in
+            var state = ready
+            state.key = key
+            return ("hint-\(key.rawValue)", state)
+        }
         for (name, state) in fixtures {
             try state.entries.dump().write(
                 to: directory.appendingPathComponent("menu-\(name).txt"), atomically: true, encoding: .utf8
@@ -248,6 +252,9 @@ enum Render {
                 $0.rowErrors[nile8Bit] = .load("Not enough memory to load the model: needed 6.6 GB, available 3.1 GB.")
             }),
             ("history-empty", .history, { _ in }),
+        ] + DictationKey.allCases.map { key in
+            ("general-key-\(key.rawValue)", .general, { $0.dictationKey = key })
+        } + [
             ("history-entries", .history, { $0.history = history }),
             ("history-search-match", .history, {
                 $0.history = history

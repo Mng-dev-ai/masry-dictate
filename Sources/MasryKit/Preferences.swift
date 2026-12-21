@@ -10,6 +10,7 @@ public final class Preferences {
     private static let targetKey = "target"
     private static let launchedBeforeKey = "launchedBefore"
     private static let legacyHistoryKey = "history"
+    private static let dictationKeyKey = "dictationKey"
 
     /// The languages a translator can produce.
     public let languages: [String]
@@ -61,6 +62,12 @@ public final class Preferences {
     /// Stores no translator if `repo`, now deleted, is the chosen one, so a later download of it isn't loaded.
     public func forgetTranslator(_ repo: String) {
         if translator == repo { translator = nil }
+    }
+
+    /// The key held to dictate; right ⌘ unless another was chosen.
+    public var dictationKey: DictationKey {
+        get { defaults.string(forKey: Self.dictationKeyKey).flatMap(DictationKey.init) ?? .rightCommand }
+        set { defaults.set(newValue.rawValue, forKey: Self.dictationKeyKey) }
     }
 
     /// The stored output language; nil means Egyptian Arabic.

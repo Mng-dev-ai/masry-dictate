@@ -23,6 +23,13 @@ final class PreferencesTests {
         #expect(defaults.object(forKey: "history") == nil)
     }
 
+    @Test func dictationKeyDefaultsToRightCommandAndIsStored() {
+        #expect(preferences().dictationKey == .rightCommand)
+        preferences().dictationKey = .fn
+        #expect(defaults.string(forKey: "dictationKey") == "fn")
+        #expect(preferences().dictationKey == .fn)
+    }
+
     @Test func newInstallStartsWithArabicAndNoTranslator() {
         preferences().migrate(firstDownloadedTranslator: nileChat)
         #expect(defaults.string(forKey: "target") == Preferences.arabic)

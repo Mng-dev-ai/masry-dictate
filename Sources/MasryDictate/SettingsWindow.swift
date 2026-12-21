@@ -57,6 +57,7 @@ final class SettingsState: ObservableObject {
     )
     /// The stored output language; nil means Egyptian Arabic.
     @Published var storedTarget: String?
+    @Published var dictationKey = DictationKey.rightCommand
     @Published var openAtLogin = false
     @Published var loginError: String?
     @Published var rowErrors: [String: RowError] = [:]
@@ -86,6 +87,7 @@ final class SettingsState: ObservableObject {
     var onDelete: (String) -> Void = { _ in }
     var onRetry: (String) -> Void = { _ in }
     var onSelectTarget: (String?) -> Void = { _ in }
+    var onSelectDictationKey: (DictationKey) -> Void = { _ in }
     var onSetOpenAtLogin: (Bool) -> Void = { _ in }
     var onAllowMicrophone: () -> Void = {}
     var onOpenMicrophoneSettings: () -> Void = {}
@@ -221,7 +223,7 @@ struct SettingsView: View {
     }
 }
 
-/// The output language and opening at login.
+/// The dictation key, the output language and opening at login.
 private struct GeneralPage: View {
     @ObservedObject var state: SettingsState
 
@@ -230,10 +232,34 @@ private struct GeneralPage: View {
             Text("Hold the dictation key and speak Egyptian Arabic. Release to type the text at the cursor.")
             GroupBox {
                 VStack(spacing: 0) {
+                    keyRow.padding(8)
+                    Divider()
                     outputRow.padding(8)
                     Divider()
                     loginRow.padding(8)
                 }
+            }
+        }
+    }
+
+    private var keyRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Dictation key").fontWeight(.semibold)
+                    Text("Hold to record. Pressing another key while holding cancels.").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("", selection: Binding(get: { state.dictationKey }, set: { state.onSelectDictationKey($0) })) {
+                    ForEach(DictationKey.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            if state.dictationKey == .fn {
+                Text("In System Settings → Keyboard, set “Press 🌐 key to” to “Do Nothing”, or macOS will also react to it.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
         }
     }

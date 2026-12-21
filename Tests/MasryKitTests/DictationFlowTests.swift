@@ -70,7 +70,7 @@ private struct DictationError: LocalizedError {
 private func makeFlow() -> (DictationFlow, FakeSystem) {
     let system = FakeSystem()
     let flow = DictationFlow(
-        keyLabel: "right ⌘", recorder: system, clipboard: system, poster: system, apps: system, clock: system
+        key: .rightCommand, recorder: system, clipboard: system, poster: system, apps: system, clock: system
     )
     flow.dictate = { try await system.dictate($0, $1) }
     return (flow, system)
@@ -126,6 +126,25 @@ struct DictationFlowTests {
         #expect(flow.isIdle)
         system.now += 1.5
         #expect(flow.pill == nil)
+    }
+
+    @Test func hintsFollowTheChosenKey() {
+        let (flow, system) = makeFlow()
+        flow.key = .fn
+        flow.press(notReady: nil)
+        system.nextStop = .tooShort
+        flow.release(target: nil, models: inUse)
+        #expect(flow.pill?.text == "Hold fn while you speak")
+        flow.key = .rightOption
+        flow.press(notReady: nil)
+        flow.release(target: nil, models: inUse)
+        #expect(flow.pill?.text == "Hold right ⌥ while you speak")
+        let allowed = Permissions(microphone: .authorized, accessibility: true, accessibilityGrantedThisSession: false)
+        let menu = MenuState(
+            status: Status(models: .ready, permissions: allowed, recording: false, working: nil), key: .rightControl,
+            storedTarget: nil, translatorInUse: false, languages: [], history: [], lastError: nil, historyError: nil
+        )
+        #expect(menu.entries[1] == .item(MenuItem("Hold right ⌃ and speak", enabled: false)))
     }
 
     @Test func interruptHidesSilentlyWhenShortAndShowsCancelledOtherwise() {
@@ -312,7 +331,7 @@ struct DictationFlowTests {
         let allowed = Permissions(microphone: .authorized, accessibility: true, accessibilityGrantedThisSession: false)
         let menu = MenuState(
             status: Status(models: .ready, permissions: allowed, recording: flow.isRecording, working: flow.pendingWork),
-            keyLabel: "right ⌘", storedTarget: "English", translatorInUse: true, languages: ["English"], history: [],
+            key: .rightCommand, storedTarget: "English", translatorInUse: true, languages: ["English"], history: [],
             lastError: nil, historyError: nil
         )
         #expect(menu.entries.prefix(2) == [

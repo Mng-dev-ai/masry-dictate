@@ -1,8 +1,8 @@
 # Masry Dictate
 
-A macOS menu-bar app for Egyptian Arabic dictation. Hold the right ⌘ key, speak Egyptian Arabic, and the
-transcript (or its translation) is typed at the cursor in any app. Everything runs on the Mac with
-[MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machine.
+A macOS menu-bar app for Egyptian Arabic dictation. Hold the dictation key (right ⌘ unless you pick another), speak
+Egyptian Arabic, and the transcript (or its translation) is typed at the cursor in any app. Everything runs on the Mac
+with [MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machine.
 
 ## Install
 
@@ -27,18 +27,20 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 
 ## Use
 
-- **Dictate:** click into any text field, hold **right ⌘**, speak, and let go. A small pill at the bottom of the
-  screen shows a level meter while you speak and "Transcribing…" (or "Preparing English text…") while it works; the
-  result is pasted at the cursor and your clipboard is restored. You can start the next dictation while one is still
-  working; results paste in order. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still
-  work.
+- **Dictate:** click into any text field, hold the dictation key (**right ⌘** by default), speak, and let go. A
+  small pill at the bottom of the screen shows a level meter while you speak and "Transcribing…" (or "Preparing
+  English text…") while it works; the result is pasted at the cursor and your clipboard is restored. You can start
+  the next dictation while one is still working; results paste in order. Pressing another key while holding it (⌘C,
+  ⌘Tab, …) cancels, so shortcuts still work.
 - **Output** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
   "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model
   selected in Settings; a downloaded model is only used once you select it, and "Arabic only" turns translation off.
-- **Settings…** (⌘,): **General** sets the output language and opening at login; **History** lists every dictation
-  by day, with search and Copy; **Permissions** shows and grants the two permissions; **Models** downloads, picks or deletes the speech model (Cohere Transcribe 2 Nano by default, Cohere
-  Transcribe 2, or Cohere Transcribe Arabic) and a translation model. Each translation model shows how much memory it needs and whether it suits
-  this Mac:
+- **Settings…** (⌘,): **General** sets the dictation key (right ⌘, right ⌥, right ⌃ or Fn; for Fn, set "Press 🌐
+  key to" to "Do Nothing" in System Settings → Keyboard), the output language and opening at login; **History** lists
+  every dictation by day, with search and Copy; **Permissions** shows and grants the two permissions; **Models**
+  downloads, picks or deletes the speech model (Cohere Transcribe 2 Nano by default, Cohere Transcribe 2, or Cohere
+  Transcribe Arabic) and a translation model. Each translation model shows how much memory it needs and whether it
+  suits this Mac:
 
   | Model | Download | Memory while running, with Cohere Transcribe Arabic | |
   |---|---|---|---|
