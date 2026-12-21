@@ -8,7 +8,7 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 
 1. Download `Masry.Dictate.dmg` from the [latest release](https://github.com/Mng-dev-ai/masry-dictate/releases/latest),
    open it and drag **Masry Dictate** to **Applications**. The app is signed and notarized by Apple.
-2. Open it. The Settings window opens and downloads the speech model (2.3 GB) once, with progress. If the download
+2. Open it. The Settings window opens and downloads the speech model, Cohere Transcribe 2 Nano (0.5 GB), once, with progress. If the download
    stops, click **Download** and it resumes where it left off. Closing the window is fine: **Settings…** (⌘,) in the
    menu-bar menu reopens it.
 3. Optionally, download a translation model in Settings (see below). Without one, dictation types the Egyptian
@@ -20,10 +20,10 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 ### Requirements
 
 - Apple Silicon Mac (M1 or later) on macOS 14 or later.
-- 8 GB of memory runs the speech model with Nile-Chat 4B (4-bit); Nile-Chat 12B needs 16 GB. Settings shows which
-  translation models suit your Mac.
-- Free disk for the models, stored in `~/Library/Application Support/Masry Dictate/Models`: 2.3 GB for speech plus
-  2.1–6.2 GB per translation model.
+- 8 GB of memory runs Nano with Nile-Chat 4B (4-bit), about 2.8 GB together; Nano alone uses about 0.6 GB.
+  Nile-Chat 12B needs 16 GB. Settings shows which translation models suit your Mac.
+- Free disk for the models, stored in `~/Library/Application Support/Masry Dictate/Models`: 0.5 GB for Nano (2.3–2.4
+  GB for the other speech models) plus 2.1–6.2 GB per translation model.
 
 ## Use
 
@@ -32,11 +32,11 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
   clipboard is restored. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still work.
 - **Output Language** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
   "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model.
-- **Settings…** (⌘,): download, pick or delete the speech model (Cohere Transcribe Arabic, Cohere Transcribe 2 or its
-  Nano version) and a translation model. Each translation model shows how much memory it needs and whether it suits
+- **Settings…** (⌘,): download, pick or delete the speech model (Cohere Transcribe 2 Nano by default, Cohere
+  Transcribe 2, or Cohere Transcribe Arabic) and a translation model. Each translation model shows how much memory it needs and whether it suits
   this Mac:
 
-  | Model | Download | Memory while running | |
+  | Model | Download | Memory while running, with Cohere Transcribe Arabic | |
   |---|---|---|---|
   | Nile-Chat 12B | 6.2 GB | 9.0 GB | best quality, about 1 s per sentence |
   | Nile-Chat 4B (8-bit) | 3.9 GB | 6.6 GB | good quality, about 0.4 s per sentence |
@@ -48,12 +48,13 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 
 ## How it works
 
-- **Speech → Arabic text:** Cohere Transcribe Arabic, 8-bit MLX
-  ([majentik/cohere-transcribe-arabic-07-2026-MLX-8bit](https://huggingface.co/majentik/cohere-transcribe-arabic-07-2026-MLX-8bit))
-  via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift). Alternatively Cohere Transcribe 2 or Nano,
-  8-bit MLX ([nativ-community/cohere-transcribe-2.0-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-8bit),
-  [nativ-community/cohere-transcribe-2.0-nano-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-nano-8bit)),
-  in clean transcript mode, detecting the language itself on recordings of 4 s or longer.
+- **Speech → Arabic text:** Cohere Transcribe 2 Nano by default, or Cohere Transcribe 2, 8-bit MLX
+  ([nativ-community/cohere-transcribe-2.0-nano-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-nano-8bit),
+  [nativ-community/cohere-transcribe-2.0-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-8bit)),
+  in clean transcript mode, detecting the language itself on recordings of 4 s or longer; or Cohere Transcribe
+  Arabic, 8-bit MLX
+  ([majentik/cohere-transcribe-arabic-07-2026-MLX-8bit](https://huggingface.co/majentik/cohere-transcribe-arabic-07-2026-MLX-8bit)).
+  All run via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift).
 - **Translation (optional):** [Nile-Chat](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B), Gemma 3 models trained
   on Egyptian Arabic, converted to MLX: 12B 4-bit
   ([Mng-dev-ai/Nile-Chat-12B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-12B-MLX-4bit), made with

@@ -1,7 +1,7 @@
 import Foundation
 import HuggingFace
 
-/// A speech model the app offers. The download size is in GB of 2^30 bytes.
+/// A speech model the app offers; the first is the default. The download size is in GB of 2^30 bytes.
 public struct SpeechModel: Sendable, Equatable {
     public let name: String
     public let repo: String
@@ -10,14 +10,14 @@ public struct SpeechModel: Sendable, Equatable {
 
     public static let catalog = [
         SpeechModel(
-            name: "Cohere Transcribe Arabic", repo: "majentik/cohere-transcribe-arabic-07-2026-MLX-8bit",
-            downloadGB: 2.3, summary: "Arabic-only model the app shipped with"),
+            name: "Cohere Transcribe 2 Nano", repo: "nativ-community/cohere-transcribe-2.0-nano-8bit", downloadGB: 0.5,
+            summary: "Smallest and fastest · weaker on mixed Arabic and English"),
         SpeechModel(
             name: "Cohere Transcribe 2", repo: "nativ-community/cohere-transcribe-2.0-8bit", downloadGB: 2.4,
             summary: "Newer 14-language model · best with mixed Arabic and English"),
         SpeechModel(
-            name: "Cohere Transcribe 2 Nano", repo: "nativ-community/cohere-transcribe-2.0-nano-8bit", downloadGB: 0.5,
-            summary: "Smallest and fastest · weaker on mixed Arabic and English"),
+            name: "Cohere Transcribe Arabic", repo: "majentik/cohere-transcribe-arabic-07-2026-MLX-8bit",
+            downloadGB: 2.3, summary: "Arabic-only model"),
     ]
 }
 
