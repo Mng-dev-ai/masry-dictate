@@ -391,11 +391,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Deletes the model's files, unloading it first if it is the translator in use, and forgets it as the chosen
     /// translator.
     private func delete(_ repo: String) {
-        guard flow.isIdle, settings.state.downloaded[repo] != nil else { return }
+        guard flow.isIdle, settings.state.downloaded[repo] != nil, case .ready(let dictation) = models else { return }
         settings.state.rowErrors[repo] = nil
-        guard settings.state.translatorInUse == repo, case .ready(let dictation) = models else {
-            return deleteFiles(of: repo)
-        }
+        guard settings.state.translatorInUse == repo else { return deleteFiles(of: repo) }
         models = .loading
         refreshStatus()
         Task {
