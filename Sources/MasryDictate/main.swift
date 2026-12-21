@@ -6,6 +6,7 @@ import ServiceManagement
 private let noTranslation = "Egyptian Arabic (no translation)"
 private let languages = [noTranslation] + translationTargets.map(\.key)
 private let targetDefaultsKey = "target"
+private let speechDefaultsKey = "speech"
 private let translatorDefaultsKey = "translator"
 private let historyDefaultsKey = "history"
 private let historyLimit = 10
@@ -33,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private let recorder = Recorder()
     private let overlay = Overlay()
     private let settings = SettingsWindow()
-    private var translatorDownload: Task<Void, Never>?
+    private var modelDownload: Task<Void, Never>?
     private var meterTimer: Timer?
     private var hotKey: HotKey?
     private var isRecording = false
@@ -45,6 +46,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return saved.flatMap { languages.contains($0) ? $0 : nil } ?? "English"
         }
         set { UserDefaults.standard.set(newValue, forKey: targetDefaultsKey) }
+    }
+
+    /// Repo id of the chosen `SpeechModel`.
+    private var speechRepo: String? {
+        get { UserDefaults.standard.string(forKey: speechDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: speechDefaultsKey) }
     }
 
     /// Repo id of the chosen `TranslatorModel`.
@@ -61,10 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         let state = settings.state
-        state.onRetrySpeech = { [weak self] in Task { await self?.downloadSpeech() } }
         state.onSelect = { [weak self] in self?.select($0) }
         state.onDownload = { [weak self] in self?.download($0) }
-        state.onCancelDownload = { [weak self] in self?.translatorDownload?.cancel() }
+        state.onCancelDownload = { [weak self] in self?.modelDownload?.cancel() }
         state.onDelete = { [weak self] in self?.delete($0) }
         Task { await prepareModels() }
         hotKey = HotKey(onPress: { [weak self] in self?.startRecording() },
@@ -116,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action != #selector(selectLanguage(_:)) || item.title == noTranslation || settings.state.inUse != nil
+        item.action != #selector(selectLanguage(_:)) || item.title == noTranslation || settings.state.translatorInUse != nil
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -171,32 +177,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func prepareModels() async {
-        for model in TranslatorModel.catalog {
-            settings.state.downloaded[model.repo] = await ModelStore.localTranslator(model)
+        for repo in SpeechModel.catalog.map(\.repo) + TranslatorModel.catalog.map(\.repo) {
+            settings.state.downloaded[repo] = await ModelStore.local(repo)
         }
-        if let speech = await ModelStore.localSpeech() {
-            await loadModels(speech)
+        if let speech = choice(among: SpeechModel.catalog.map(\.repo), stored: speechRepo) {
+            await loadModels(speech: speech.repo, at: speech.folder)
         } else {
-            await downloadSpeech()
-        }
-    }
-
-    private func downloadSpeech() async {
-        models = .downloading
-        settings.state.speech = .downloading(0)
-        refreshStatus()
-        settings.show()
-        do {
-            let speech = try await ModelStore.downloadSpeech { [weak self] progress in
-                self?.settings.state.speech = .downloading(progress.fractionCompleted)
-            }
-            models = .loading
-            refreshStatus()
-            await loadModels(speech)
-        } catch {
-            models = .needsDownload
-            settings.state.speech = .failed(error.localizedDescription)
-            refreshStatus()
+            settings.show()
+            download(SpeechModel.catalog[0].repo)
         }
     }
 
@@ -204,17 +192,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         settings.show()
     }
 
+    /// The stored choice if it is downloaded, else the first downloaded of `repos`.
+    private func choice(among repos: [String], stored: String?) -> (repo: String, folder: URL)? {
+        let downloaded = repos.compactMap { repo in settings.state.downloaded[repo].map { (repo: repo, folder: $0) } }
+        return downloaded.first { $0.repo == stored } ?? downloaded.first
+    }
+
+    private func isSpeech(_ repo: String) -> Bool {
+        SpeechModel.catalog.contains { $0.repo == repo }
+    }
+
     /// Loads the speech model, then the stored translator choice or else the first downloaded one.
-    private func loadModels(_ speech: URL) async {
-        settings.state.speech = .downloaded
+    private func loadModels(speech repo: String, at folder: URL) async {
+        models = .loading
+        refreshStatus()
         do {
-            let dictation = try await Dictation(speech: speech)
-            await dictation.warmUp()
-            let downloaded = TranslatorModel.catalog.compactMap { model in
-                settings.state.downloaded[model.repo].map { (model, $0) }
-            }
-            if let (model, folder) = downloaded.first(where: { $0.0.repo == translatorRepo }) ?? downloaded.first {
-                await use(model, at: folder, in: dictation)
+            let dictation = try await Dictation(speech: folder)
+            settings.state.speechInUse = repo
+            speechRepo = repo
+            if let translator = choice(among: TranslatorModel.catalog.map(\.repo), stored: translatorRepo) {
+                await use(translator.repo, at: translator.folder, in: dictation)
             }
             models = .ready(dictation)
         } catch {
@@ -223,56 +220,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         refreshStatus()
     }
 
-    /// Loads `model` as the translator and stores the choice; on failure shows the error and keeps the previous one.
-    private func use(_ model: TranslatorModel, at folder: URL, in dictation: Dictation) async {
+    /// Loads the model as the speech model or translator and stores the choice; on failure shows the error and keeps
+    /// the previous one.
+    private func use(_ repo: String, at folder: URL, in dictation: Dictation) async {
         do {
-            try await dictation.replaceTranslator(with: folder)
-            settings.state.inUse = model.repo
-            translatorRepo = model.repo
+            if isSpeech(repo) {
+                try await dictation.replaceSpeech(with: folder)
+                settings.state.speechInUse = repo
+                speechRepo = repo
+            } else {
+                try await dictation.replaceTranslator(with: folder)
+                settings.state.translatorInUse = repo
+                translatorRepo = repo
+            }
         } catch {
             show(error: error)
         }
     }
 
-    private func select(_ model: TranslatorModel) {
-        guard !isRecording, case .ready(let dictation) = models, let folder = settings.state.downloaded[model.repo]
+    private func select(_ repo: String) {
+        guard !isRecording, case .ready(let dictation) = models, let folder = settings.state.downloaded[repo]
         else { return NSSound.beep() }
         models = .loading
         refreshStatus()
         Task {
-            await use(model, at: folder, in: dictation)
+            await use(repo, at: folder, in: dictation)
             models = .ready(dictation)
             refreshStatus()
         }
     }
 
-    private func download(_ model: TranslatorModel) {
-        settings.state.download = .init(repo: model.repo, fraction: 0)
-        translatorDownload = Task {
+    /// Downloads the model; once done, it is used if no model of its kind is in use.
+    private func download(_ repo: String) {
+        let firstSpeech = isSpeech(repo) && settings.state.speechInUse == nil
+        if firstSpeech {
+            models = .downloading
+            refreshStatus()
+        }
+        settings.state.download = .init(repo: repo, fraction: 0)
+        modelDownload = Task {
+            var folder: URL?
             do {
-                settings.state.downloaded[model.repo] = try await ModelStore.downloadTranslator(model) { progress in
+                folder = try await ModelStore.download(repo) { progress in
                     self.settings.state.download?.fraction = progress.fractionCompleted
                 }
-                if settings.state.inUse == nil, case .ready = models { select(model) }
             } catch is CancellationError {
             } catch {
                 show(error: error)
             }
             settings.state.download = nil
-            translatorDownload = nil
+            modelDownload = nil
+            guard let folder else {
+                if firstSpeech { models = .needsDownload }
+                return refreshStatus()
+            }
+            settings.state.downloaded[repo] = folder
+            if firstSpeech {
+                await loadModels(speech: repo, at: folder)
+            } else if !isSpeech(repo), settings.state.translatorInUse == nil, case .ready = models {
+                select(repo)
+            }
         }
     }
 
-    private func delete(_ model: TranslatorModel) {
+    private func delete(_ repo: String) {
         Task {
             do {
-                if settings.state.inUse == model.repo, case .ready(let dictation) = models {
+                if settings.state.translatorInUse == repo, case .ready(let dictation) = models {
                     try await dictation.replaceTranslator(with: nil)
-                    settings.state.inUse = nil
+                    settings.state.translatorInUse = nil
                     translatorRepo = nil
                 }
-                try ModelStore.deleteTranslator(model)
-                settings.state.downloaded[model.repo] = nil
+                try ModelStore.delete(repo)
+                settings.state.downloaded[repo] = nil
             } catch {
                 show(error: error)
             }

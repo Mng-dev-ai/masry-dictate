@@ -20,14 +20,20 @@ public let translationTargets: KeyValuePairs<String, String> = [
     "Japanese": "للياباني",
 ]
 
-/// The speech model and, optionally, a translator. An actor, so GPU work runs one request at a time off the main
+/// A speech model and, optionally, a translator. An actor, so GPU work runs one request at a time off the main
 /// thread.
 public actor Dictation {
-    private let asr: CohereTranscribeModel
+    private var asr: any STTGenerationModel
     private var translator: ModelContainer?
 
     public init(speech: URL) async throws {
-        asr = try CohereTranscribeModel.fromDirectory(speech)
+        asr = try await Self.loadSpeech(from: speech)
+    }
+
+    /// Loads and warms up the speech model at `directory`, then swaps it in. On failure the current one stays.
+    public func replaceSpeech(with directory: URL) async throws {
+        asr = try await Self.loadSpeech(from: directory)
+        Memory.clearCache()
     }
 
     /// Loads and warms up the translator at `directory`, then swaps it in; nil removes the translator. The speech
@@ -43,16 +49,10 @@ public actor Dictation {
         Memory.clearCache()
     }
 
-    /// The first run of the speech model compiles its GPU kernels; do it before the user's first dictation.
-    public func warmUp() {
-        _ = asr.generate(audio: MLXArray.zeros([16_000]), generationParameters: STTGenerateParameters(language: "ar"))
-    }
-
     /// Transcribes Egyptian Arabic speech, then translates it unless `target` is nil or there is no translator.
     public func dictate(_ audio: URL, target: String?) async throws -> String {
         let (_, samples) = try loadAudioArray(from: audio, sampleRate: 16_000)
-        let arabic = asr.generate(audio: samples, generationParameters: STTGenerateParameters(language: "ar"))
-            .text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let arabic = try Self.transcribe(samples, with: asr).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let target, !arabic.isEmpty else { return arabic }
         return try await translate(arabic, to: target) ?? arabic
     }
@@ -61,6 +61,26 @@ public actor Dictation {
     public func translate(_ arabic: String, to target: String) async throws -> String? {
         guard let translator else { return nil }
         return try await Self.translate(arabic, to: target, with: translator)
+    }
+
+    /// Cohere Transcribe 2 detects the language itself from 4 s on, which handles mixed Arabic and English better;
+    /// shorter clips need it given.
+    private static func transcribe(_ samples: MLXArray, with asr: any STTGenerationModel) throws -> String {
+        guard let asr = asr as? CohereTranscribe2Model else {
+            return asr.generate(audio: samples, generationParameters: STTGenerateParameters(language: "ar")).text
+        }
+        let language = samples.dim(0) < 4 * 16_000 ? "ar" : "auto"
+        let parameters = STTGenerateParameters(maxTokens: 1024, temperature: 0, language: language)
+        return try asr.generate(
+            audio: samples, generationParameters: parameters, options: CohereTranscribe2Options(transcriptMode: .clean)
+        ).text
+    }
+
+    /// Loads the speech model and runs it once, which compiles its GPU kernels before the user's first dictation.
+    private static func loadSpeech(from directory: URL) async throws -> any STTGenerationModel {
+        let asr = try await STT.loadModel(modelRepo: directory.path)
+        _ = try transcribe(MLXArray.zeros([16_000]), with: asr)
+        return asr
     }
 
     private static func translate(_ arabic: String, to target: String, with translator: ModelContainer) async throws

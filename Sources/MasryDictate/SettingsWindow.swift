@@ -2,38 +2,29 @@ import AppKit
 import MasryEngine
 import SwiftUI
 
-private let speechDownloadGB = 2.3
-
 /// What the Settings window shows. The app delegate updates it and handles the actions.
 @MainActor
 final class SettingsState: ObservableObject {
-    enum Speech {
-        case downloading(Double)
-        case failed(String)
-        case downloaded
-    }
-
     struct Download {
         let repo: String
         var fraction: Double
     }
 
-    @Published var speech = Speech.downloading(0)
-    /// Downloaded translators' folders by repo id.
+    /// Downloaded models' folders by repo id.
     @Published var downloaded: [String: URL] = [:]
-    @Published var inUse: String?
+    @Published var speechInUse: String?
+    @Published var translatorInUse: String?
     @Published var download: Download?
-    /// False while the speech model or a translator is loading, when the translator can't be switched.
+    /// False until the speech model is loaded and while a model is loading, when models can't be switched.
     @Published var canSwitch = false
 
     let chip = SettingsState.chipName()
     var memoryGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
 
-    var onRetrySpeech: () -> Void = {}
-    var onSelect: (TranslatorModel) -> Void = { _ in }
-    var onDownload: (TranslatorModel) -> Void = { _ in }
+    var onSelect: (String) -> Void = { _ in }
+    var onDownload: (String) -> Void = { _ in }
     var onCancelDownload: () -> Void = {}
-    var onDelete: (TranslatorModel) -> Void = { _ in }
+    var onDelete: (String) -> Void = { _ in }
 
     var freeDiskGB: Double {
         let values = try? ModelStore.cacheDirectory.deletingLastPathComponent()
@@ -80,9 +71,14 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             machineLine(noneSuit: verdicts.allSatisfy { $0 == .notSuitable })
             GroupBox {
-                speechRow.padding(8)
+                VStack(spacing: 0) {
+                    ForEach(SpeechModel.catalog, id: \.repo) { model in
+                        if model != SpeechModel.catalog.first { Divider() }
+                        speechRow(model).padding(8)
+                    }
+                }
             } label: {
-                Text("Speech (required)").font(.headline)
+                Text("Speech (pick one)").font(.headline)
             }
             GroupBox {
                 VStack(spacing: 0) {
@@ -111,69 +107,70 @@ struct SettingsView: View {
             : Text(line)
     }
 
-    private var speechRow: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Cohere Transcribe Arabic").fontWeight(.semibold)
-                Text("Turns Egyptian Arabic speech into text · \(gb(speechDownloadGB)) download")
-                    .foregroundStyle(.secondary)
-                if case .failed(let reason) = state.speech {
-                    Text("Download failed: \(reason)").foregroundStyle(.red)
-                }
-            }
-            Spacer()
-            switch state.speech {
-            case .downloading(let fraction):
-                progress(fraction, of: speechDownloadGB)
-            case .failed:
-                Button("Retry", action: state.onRetrySpeech)
-            case .downloaded:
-                Text("Downloaded").foregroundStyle(.secondary)
-            }
+    private func speechRow(_ model: SpeechModel) -> some View {
+        let inUse = state.speechInUse == model.repo
+        return row(repo: model.repo, downloadGB: model.downloadGB, inUse: inUse, blocked: false, deletable: !inUse) {
+            Text(model.name).fontWeight(.semibold)
+            Text("\(model.summary) · \(gb(model.downloadGB)) download").foregroundStyle(.secondary)
         }
     }
 
     private func translatorRow(_ model: TranslatorModel, verdict: TranslatorModel.Verdict) -> some View {
-        let downloaded = state.downloaded[model.repo] != nil
         let memory = Int(state.memoryGB.rounded())
-        let diskShort = !downloaded && state.freeDiskGB < model.downloadGB
+        return row(
+            repo: model.repo, downloadGB: model.downloadGB, inUse: state.translatorInUse == model.repo,
+            blocked: verdict == .notSuitable, deletable: true
+        ) {
+            HStack {
+                Text(model.name).fontWeight(.semibold)
+                badge(verdict)
+            }
+            Text(model.summary).foregroundStyle(.secondary)
+            Text(verdict == .notSuitable
+                ? "Needs about \(gb(model.memoryGB)) of memory while running; this Mac has \(memory) GB."
+                : "Uses about \(gb(model.memoryGB)) of this Mac's \(memory) GB while running.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// A radio button, the model's details, and Download, its progress with Cancel, or its state with Delete.
+    /// `blocked` disables Download.
+    private func row<Details: View>(
+        repo: String, downloadGB: Double, inUse: Bool, blocked: Bool, deletable: Bool,
+        @ViewBuilder details: () -> Details
+    ) -> some View {
+        let downloaded = state.downloaded[repo] != nil
+        let diskShort = !downloaded && state.freeDiskGB < downloadGB
         return HStack(alignment: .top) {
             Picker("", selection: Binding(
-                get: { state.inUse == model.repo ? model.repo : nil },
-                set: { _ in state.onSelect(model) }
+                get: { inUse ? repo : nil },
+                set: { _ in state.onSelect(repo) }
             )) {
-                Text("").tag(String?.some(model.repo))
+                Text("").tag(String?.some(repo))
             }
             .pickerStyle(.radioGroup)
             .labelsHidden()
             .disabled(!downloaded || !state.canSwitch)
             VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(model.name).fontWeight(.semibold)
-                    badge(verdict)
-                }
-                Text(model.summary).foregroundStyle(.secondary)
-                Text(verdict == .notSuitable
-                    ? "Needs about \(gb(model.memoryGB)) of memory while running; this Mac has \(memory) GB."
-                    : "Uses about \(gb(model.memoryGB)) of this Mac's \(memory) GB while running.")
-                    .foregroundStyle(.secondary)
-                if diskShort && state.download?.repo != model.repo {
-                    Text("Needs \(gb(model.downloadGB)) of free disk to download.").foregroundStyle(.orange)
+                details()
+                if diskShort && state.download?.repo != repo {
+                    Text("Needs \(gb(downloadGB)) of free disk to download.").foregroundStyle(.orange)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            if let download = state.download, download.repo == model.repo {
+            if let download = state.download, download.repo == repo {
                 VStack(alignment: .trailing) {
-                    progress(download.fraction, of: model.downloadGB)
+                    progress(download.fraction, of: downloadGB)
                     Button("Cancel", action: state.onCancelDownload)
                 }
             } else if downloaded {
-                Text(state.inUse == model.repo ? "In use" : "Downloaded").foregroundStyle(.secondary)
-                Button("Delete") { state.onDelete(model) }
-                    .disabled(!state.canSwitch)
+                Text(inUse ? "In use" : "Downloaded").foregroundStyle(.secondary)
+                Button("Delete") { state.onDelete(repo) }
+                    .disabled(!state.canSwitch || !deletable)
             } else {
-                Button("Download") { state.onDownload(model) }
-                    .disabled(state.download != nil || verdict == .notSuitable || diskShort)
+                Button("Download") { state.onDownload(repo) }
+                    .disabled(state.download != nil || blocked || diskShort)
             }
         }
     }

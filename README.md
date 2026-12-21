@@ -9,7 +9,7 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 1. Download `Masry.Dictate.dmg` from the [latest release](https://github.com/Mng-dev-ai/masry-dictate/releases/latest),
    open it and drag **Masry Dictate** to **Applications**. The app is signed and notarized by Apple.
 2. Open it. The Settings window opens and downloads the speech model (2.3 GB) once, with progress. If the download
-   stops, click **Retry** and it resumes where it left off. Closing the window is fine: **Settings…** (⌘,) in the
+   stops, click **Download** and it resumes where it left off. Closing the window is fine: **Settings…** (⌘,) in the
    menu-bar menu reopens it.
 3. Optionally, download a translation model in Settings (see below). Without one, dictation types the Egyptian
    Arabic transcript.
@@ -32,8 +32,9 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
   clipboard is restored. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still work.
 - **Output Language** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
   "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model.
-- **Settings…** (⌘,): download, pick or delete a translation model. Each shows how much memory it needs and whether
-  it suits this Mac:
+- **Settings…** (⌘,): download, pick or delete the speech model (Cohere Transcribe Arabic, Cohere Transcribe 2 or its
+  Nano version) and a translation model. Each translation model shows how much memory it needs and whether it suits
+  this Mac:
 
   | Model | Download | Memory while running | |
   |---|---|---|---|
@@ -49,7 +50,10 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 
 - **Speech → Arabic text:** Cohere Transcribe Arabic, 8-bit MLX
   ([majentik/cohere-transcribe-arabic-07-2026-MLX-8bit](https://huggingface.co/majentik/cohere-transcribe-arabic-07-2026-MLX-8bit))
-  via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift).
+  via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift). Alternatively Cohere Transcribe 2 or Nano,
+  8-bit MLX ([nativ-community/cohere-transcribe-2.0-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-8bit),
+  [nativ-community/cohere-transcribe-2.0-nano-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-nano-8bit)),
+  in clean transcript mode, detecting the language itself on recordings of 4 s or longer.
 - **Translation (optional):** [Nile-Chat](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B), Gemma 3 models trained
   on Egyptian Arabic, converted to MLX: 12B 4-bit
   ([Mng-dev-ai/Nile-Chat-12B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-12B-MLX-4bit), made with
@@ -70,7 +74,8 @@ Xcode 27 (mlx-audio-swift needs Swift 6.3+).
 ./make_installer.sh   # build/Masry Dictate.dmg (drag to Applications)
 ```
 
-- `build.sh` uses `xcodebuild` rather than `swift build`, because only Xcode compiles MLX's Metal shaders.
+- `build.sh` uses `xcodebuild` rather than `swift build`, because only Xcode compiles MLX's Metal shaders. It turns
+  off Metal fast math, which Cohere Transcribe 2 needs for correct results.
 - `SIGN_IDENTITY` overrides the signing certificate. Builds use the hardened runtime and the microphone entitlement
   in `MasryDictate.entitlements`.
 - `build.sh` bundles the toolchain's `libswiftCompatibilitySpan.dylib`, which macOS only ships from 26 on, so the app
@@ -96,7 +101,8 @@ app's own engine, to compare models or prompts (it downloads the models first if
 
 ```sh
 xcodebuild -scheme TranslatorEval -configuration Release -destination 'platform=macOS' \
-    -derivedDataPath .build/xcode -skipMacroValidation build
+    -derivedDataPath .build/xcode -skipMacroValidation \
+    MTL_FAST_MATH=NO MTL_MATH_MODE=SAFE MTL_MATH_FP32_FUNCTIONS=PRECISE build
 .build/xcode/Build/Products/Release/TranslatorEval eval/sentences.txt
 ```
 

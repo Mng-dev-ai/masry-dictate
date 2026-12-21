@@ -5,8 +5,10 @@ set -eu
 cd "$(dirname "$0")"
 
 # xcodebuild (not `swift build`) compiles MLX's Metal shaders; the flag allows mlx-swift-lm's tokenizer macro.
+# Precise Metal math, as mlx-audio-swift requires for Cohere Transcribe 2 (Config/MLX.xcconfig in that repo).
 xcodebuild -quiet -scheme MasryDictate -configuration Release -destination 'platform=macOS' \
-    -derivedDataPath .build/xcode -skipMacroValidation build
+    -derivedDataPath .build/xcode -skipMacroValidation \
+    MTL_FAST_MATH=NO MTL_MATH_MODE=SAFE MTL_MATH_FP32_FUNCTIONS=PRECISE build
 products=".build/xcode/Build/Products/Release"
 app="build/Masry Dictate.app"
 rm -rf "$app"

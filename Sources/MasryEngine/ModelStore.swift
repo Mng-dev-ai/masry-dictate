@@ -1,6 +1,26 @@
 import Foundation
 import HuggingFace
 
+/// A speech model the app offers. The download size is in GB of 2^30 bytes.
+public struct SpeechModel: Sendable, Equatable {
+    public let name: String
+    public let repo: String
+    public let downloadGB: Double
+    public let summary: String
+
+    public static let catalog = [
+        SpeechModel(
+            name: "Cohere Transcribe Arabic", repo: "majentik/cohere-transcribe-arabic-07-2026-MLX-8bit",
+            downloadGB: 2.3, summary: "Arabic-only model the app shipped with"),
+        SpeechModel(
+            name: "Cohere Transcribe 2", repo: "nativ-community/cohere-transcribe-2.0-8bit", downloadGB: 2.4,
+            summary: "Newer 14-language model · best with mixed Arabic and English"),
+        SpeechModel(
+            name: "Cohere Transcribe 2 Nano", repo: "nativ-community/cohere-transcribe-2.0-nano-8bit", downloadGB: 0.5,
+            summary: "Smallest and fastest · weaker on mixed Arabic and English"),
+    ]
+}
+
 /// A translation model the app offers. Sizes are in GB of 2^30 bytes; memory, measured while running, includes
 /// the speech model.
 public struct TranslatorModel: Sendable, Equatable {
@@ -43,52 +63,36 @@ public struct TranslatorModel: Sendable, Equatable {
     }
 }
 
-/// Downloads the speech model and translation models from Hugging Face into the app's Application Support folder
-/// and finds them there. Files live in a Hugging Face cache, so an interrupted download resumes instead of starting
-/// over.
+/// Downloads speech and translation models from Hugging Face into the app's Application Support folder and finds
+/// them there. Files live in a Hugging Face cache, so an interrupted download resumes instead of starting over.
 public enum ModelStore {
     public static let cacheDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appending(path: "Masry Dictate/Models")
 
-    private static let speechRepo = Repo.ID(rawValue: "majentik/cohere-transcribe-arabic-07-2026-MLX-8bit")!
-    // Only what the Swift loaders read; the speech repo also ships Python code and docs.
-    private static let speechFiles = ["*.json", "*.safetensors", "tokenizer.model"]
-    private static let translatorFiles = ["*.json", "*.safetensors", "*.jinja"]
+    // Only what the Swift loaders read; some speech repos also ship Python code and docs.
+    private static let files = ["*.json", "*.safetensors", "*.jinja", "tokenizer.model"]
 
-    /// The downloaded speech model, or nil when it is missing or incomplete. Works offline.
-    public static func localSpeech() async -> URL? {
-        await local(speechRepo, matching: speechFiles)
-    }
-
-    public static func downloadSpeech(progress: @escaping @MainActor @Sendable (Progress) -> Void) async throws -> URL {
-        try await makeClient().downloadSnapshot(of: speechRepo, matching: speechFiles, progressHandler: progress)
-    }
-
-    /// The downloaded translator, or nil when it is missing or incomplete. Works offline.
-    public static func localTranslator(_ model: TranslatorModel) async -> URL? {
-        await local(Repo.ID(rawValue: model.repo)!, matching: translatorFiles)
-    }
-
-    /// Downloads whatever of the translator is missing; cancelling the task stops it, and a later call resumes.
-    public static func downloadTranslator(
-        _ model: TranslatorModel,
-        progress: @escaping @MainActor @Sendable (Progress) -> Void
-    ) async throws -> URL {
-        try await makeClient().downloadSnapshot(
-            of: Repo.ID(rawValue: model.repo)!, matching: translatorFiles, progressHandler: progress)
-    }
-
-    public static func deleteTranslator(_ model: TranslatorModel) throws {
-        let cache = HubCache(cacheDirectory: cacheDirectory)
-        try FileManager.default.removeItem(at: cache.repoDirectory(repo: Repo.ID(rawValue: model.repo)!, kind: .model))
-    }
-
-    private static func local(_ repo: Repo.ID, matching files: [String]) async -> URL? {
+    /// The downloaded model, or nil when it is missing or incomplete. Works offline.
+    public static func local(_ repo: String) async -> URL? {
         guard
-            let model = try? await makeClient().downloadSnapshot(of: repo, matching: files, localFilesOnly: true),
+            let model = try? await makeClient().downloadSnapshot(
+                of: Repo.ID(rawValue: repo)!, matching: files, localFilesOnly: true),
             isComplete(model)
         else { return nil }
         return model
+    }
+
+    /// Downloads whatever of the model is missing; cancelling the task stops it, and a later call resumes.
+    public static func download(
+        _ repo: String,
+        progress: @escaping @MainActor @Sendable (Progress) -> Void
+    ) async throws -> URL {
+        try await makeClient().downloadSnapshot(of: Repo.ID(rawValue: repo)!, matching: files, progressHandler: progress)
+    }
+
+    public static func delete(_ repo: String) throws {
+        let cache = HubCache(cacheDirectory: cacheDirectory)
+        try FileManager.default.removeItem(at: cache.repoDirectory(repo: Repo.ID(rawValue: repo)!, kind: .model))
     }
 
     private static func makeClient() -> HubClient {
