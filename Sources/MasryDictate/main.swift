@@ -183,6 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if let speech = choice(among: SpeechModel.catalog.map(\.repo), stored: speechRepo) {
             await loadModels(speech: speech.repo, at: speech.folder)
         } else {
+            models = .needsDownload
             settings.show()
             download(SpeechModel.catalog[0].repo)
         }
@@ -252,7 +253,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// Downloads the model; once done, it is used if no model of its kind is in use.
     private func download(_ repo: String) {
-        let firstSpeech = isSpeech(repo) && settings.state.speechInUse == nil
+        let firstSpeech = switch models {
+        case .needsDownload, .failed: isSpeech(repo)
+        default: false
+        }
         if firstSpeech {
             models = .downloading
             refreshStatus()
