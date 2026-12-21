@@ -3,6 +3,7 @@ import MasryKit
 import Testing
 
 private let inUse = ModelsInUse(speech: "nano", translator: "nile-chat")
+private let ownPID: pid_t = 7
 
 /// Fakes the recorder, clipboard, key poster, frontmost app, clock and model, and logs what the flow does to them.
 @MainActor
@@ -70,7 +71,7 @@ private struct DictationError: LocalizedError {
 private func makeFlow() -> (DictationFlow, FakeSystem) {
     let system = FakeSystem()
     let flow = DictationFlow(
-        key: .rightCommand, recorder: system, clipboard: system, poster: system, apps: system, clock: system
+        key: .rightCommand, recorder: system, clipboard: system, poster: system, apps: system, ownPID: ownPID, clock: system
     )
     flow.dictate = { try await system.dictate($0, $1) }
     return (flow, system)
@@ -240,6 +241,37 @@ struct DictationFlowTests {
                 translator: nil
             ),
         ])
+    }
+
+    @Test func lostReleaseCancelsTheRecordingAndDeliversWhatWaits() async throws {
+        let (flow, system) = makeFlow()
+        await dictateOnce(flow, system)
+        flow.press(notReady: nil)
+        await system.finishDictation(.success("hello"))
+        #expect(!system.log.contains("post ⌘V"))
+        system.now += 1
+        let audio = audioFile()
+        system.nextStop = .audio(audio)
+        flow.releaseLost()
+        #expect(system.log.last == "post ⌘V")
+        #expect(!flow.isRecording && system.pendingDictations == 0)
+        #expect(!FileManager.default.fileExists(atPath: audio.path))
+        await settle()
+        try #require(system.pendingSleeps == 1)
+        await system.finishSleep()
+        #expect(flow.isIdle)
+        flow.press(notReady: nil)
+        #expect(flow.isRecording && system.log.last == "start")
+    }
+
+    @Test func resultForThisAppsOwnWindowIsOnlyCopied() async {
+        let (flow, system) = makeFlow()
+        system.frontmostPID = ownPID
+        await dictateOnce(flow, system)
+        await system.finishDictation(.success("hello"))
+        #expect(system.clipboardText == "hello")
+        #expect(!system.log.contains("post ⌘V") && system.pendingSleeps == 0)
+        #expect(flow.pill == Notice.copied.content)
     }
 
     @Test func failureShowsTheNoticeAndSetsLastError() async {

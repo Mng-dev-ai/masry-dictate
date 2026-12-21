@@ -27,6 +27,13 @@ final class HotKey {
         set { tracker.key = newValue }
     }
 
+    var isDown: Bool { tracker.isDown }
+
+    /// Forgets the held key, whose release went unseen.
+    func releaseLost() {
+        tracker.releaseLost()
+    }
+
     /// Removes and re-adds the monitors; the global ones only receive events if Accessibility was allowed when they were
     /// added.
     func reinstall() {

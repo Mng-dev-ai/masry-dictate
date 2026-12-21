@@ -72,6 +72,11 @@ public struct DictationKeyTracker: Sendable {
 
     public var isDown: Bool { held != nil }
 
+    /// Forgets the held key, whose release went unseen, so the next press starts afresh.
+    public mutating func releaseLost() {
+        held = nil
+    }
+
     /// `.down` when the key goes down, `.up` when the held key goes up, else nil.
     public mutating func flagsChanged(keyCode: UInt16, flags: UInt) -> DictationKey.Change? {
         switch (held ?? key).change(keyCode: keyCode, flags: flags) {

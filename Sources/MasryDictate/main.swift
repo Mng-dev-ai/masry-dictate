@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = SettingsWindow()
     private lazy var flow = DictationFlow(
         key: preferences.dictationKey, recorder: recorder, clipboard: NSPasteboard.general, poster: Paster(),
-        apps: NSWorkspace.shared, clock: SystemClock()
+        apps: NSWorkspace.shared, ownPID: ProcessInfo.processInfo.processIdentifier, clock: SystemClock()
     )
     private var modelDownload: Task<Void, Never>?
     private var pillTimer: Timer?
@@ -120,6 +120,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Lets history work already issued, an append or Clear All, finish before the app exits.
     func applicationWillTerminate(_ notification: Notification) {
         history.drain()
+    }
+
+    /// Without Accessibility a key released in another app goes unseen, so a press seen in this app ends when it
+    /// loses focus.
+    func applicationDidResignActive(_ notification: Notification) {
+        guard !AXIsProcessTrusted(), hotKey?.isDown == true else { return }
+        hotKey?.releaseLost()
+        flow.releaseLost()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

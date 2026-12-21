@@ -122,6 +122,8 @@ public final class DictationFlow {
     private let clipboard: Clipboard
     private let poster: KeyPoster
     private let apps: FrontmostAppLookup
+    /// This app's process, which can't paste into its own windows.
+    private let ownPID: pid_t
     private let clock: TimeSource
     private var recordingStart: Date?
     private var notice: (notice: Notice, until: Date)?
@@ -132,13 +134,14 @@ public final class DictationFlow {
 
     public init(
         key: DictationKey, recorder: AudioRecorder, clipboard: Clipboard, poster: KeyPoster, apps: FrontmostAppLookup,
-        clock: TimeSource
+        ownPID: pid_t, clock: TimeSource
     ) {
         self.key = key
         self.recorder = recorder
         self.clipboard = clipboard
         self.poster = poster
         self.apps = apps
+        self.ownPID = ownPID
         self.clock = clock
     }
 
@@ -193,6 +196,14 @@ public final class DictationFlow {
             show(.cancelled)
         }
         onChange()
+    }
+
+    /// The dictation key's release went unseen: the recording is cancelled as by an interrupt and the key counts as
+    /// up, so waiting results are delivered.
+    public func releaseLost() {
+        interrupt()
+        keyIsDown = false
+        deliver()
     }
 
     /// The dictation key went up. `target` is the output language at key-up, nil meaning Egyptian Arabic; `models`
@@ -256,7 +267,10 @@ public final class DictationFlow {
                     id: job.id, date: job.keyUpDate, result: result, target: job.target, speech: job.models.speech,
                     translator: job.models.translator
                 ))
-                if !poster.canPost {
+                if job.destination == ownPID {
+                    copy(text)
+                    show(.copied)
+                } else if !poster.canPost {
                     copy(text)
                     show(.copiedNoAccess)
                 } else if apps.frontmostPID != job.destination {

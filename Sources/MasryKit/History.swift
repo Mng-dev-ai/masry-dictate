@@ -115,8 +115,7 @@ public final class HistoryStore: @unchecked Sendable {
         queue.sync {}
     }
 
-    /// Reads the file, first cutting an unfinished last line back to the last newline, and skips lines that don't
-    /// decode. Issued before any append or clear.
+    /// Reads the file up to its last newline, skipping lines that don't decode. Issued before any append or clear.
     public func load() {
         queue.async { [self] in
             let decoder = JSONDecoder()
@@ -124,10 +123,6 @@ public final class HistoryStore: @unchecked Sendable {
             var loaded: [HistoryEntry] = []
             if let data = try? Data(contentsOf: file) {
                 let end = data.lastIndex(of: UInt8(ascii: "\n")).map { $0 + 1 } ?? data.startIndex
-                if end != data.endIndex, let handle = try? FileHandle(forWritingTo: file) {
-                    try? handle.truncate(atOffset: UInt64(end - data.startIndex))
-                    try? handle.close()
-                }
                 loaded = data[..<end].split(separator: UInt8(ascii: "\n")).compactMap {
                     try? decoder.decode(HistoryEntry.self, from: $0)
                 }
@@ -137,7 +132,8 @@ public final class HistoryStore: @unchecked Sendable {
         }
     }
 
-    /// Adds the entry, then writes its line; if the write fails the entry stays for this session only.
+    /// Adds the entry, then writes its line after cutting off any unfinished last line; if either fails the entry
+    /// stays for this session only.
     public func append(_ entry: HistoryEntry) {
         queue.async { [self] in
             snapshot.entries.append(entry)
@@ -176,15 +172,42 @@ public final class HistoryStore: @unchecked Sendable {
             guard FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
             else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: file.path]) }
         }
-        let handle = try FileHandle(forWritingTo: file)
+        let handle = try FileHandle(forUpdating: file)
         defer { try? handle.close() }
-        let end = try handle.seekToEnd()
+        let end = try Self.cutUnfinishedLine(handle)
         do {
             try writeLine(handle, line)
         } catch {
             try? handle.truncate(atOffset: end)
             throw error
         }
+    }
+}
+
+extension HistoryStore {
+    private static let tailChunk: UInt64 = 65_536
+
+    /// Cuts the file back to just after its last newline if it doesn't end in one, reading only from the end, and
+    /// leaves the handle at the end. Returns the end offset.
+    private static func cutUnfinishedLine(_ handle: FileHandle) throws -> UInt64 {
+        let end = try handle.seekToEnd()
+        guard end > 0 else { return 0 }
+        try handle.seek(toOffset: end - 1)
+        guard try handle.read(upToCount: 1) != Data("\n".utf8) else { return end }
+        var cut: UInt64 = 0
+        var chunkEnd = end
+        while chunkEnd > 0 {
+            let start = chunkEnd > tailChunk ? chunkEnd - tailChunk : 0
+            try handle.seek(toOffset: start)
+            let chunk = try handle.read(upToCount: Int(chunkEnd - start)) ?? Data()
+            if let newline = chunk.lastIndex(of: UInt8(ascii: "\n")) {
+                cut = start + UInt64(newline - chunk.startIndex) + 1
+                break
+            }
+            chunkEnd = start
+        }
+        try handle.truncate(atOffset: cut)
+        return try handle.seekToEnd()
     }
 }
 

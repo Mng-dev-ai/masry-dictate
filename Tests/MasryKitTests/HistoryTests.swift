@@ -179,6 +179,21 @@ final class HistoryTests {
         #expect(cleared.clearError == nil && cleared.entries.isEmpty)
     }
 
+    @Test func appendCutsAFragmentLeftByAReadOnlyLaunch() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try (arabic.line + Data(english.line.prefix(30))).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
+        var (history, changes) = store()
+        history.load()
+        #expect(await changes.next()?.entries == [arabic])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        history.append(english)
+        #expect(await changes.next()?.saveError == nil)
+        var (reloaded, reloadedChanges) = store()
+        reloaded.load()
+        #expect(await reloadedChanges.next()?.entries == [arabic, english])
+    }
+
     @Test func readOnlyFileLoads() async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try (arabic.line + english.line).write(to: file)

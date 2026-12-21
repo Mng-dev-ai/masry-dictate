@@ -36,4 +36,12 @@ struct DictationKeyTests {
         #expect(tracker.flagsChanged(keyCode: 0x3F, flags: 0) == .up)
         #expect(!tracker.isDown)
     }
+
+    @Test func aLostReleaseLetsTheNextPressStart() {
+        var tracker = DictationKeyTracker(key: .rightOption)
+        #expect(tracker.flagsChanged(keyCode: 0x3D, flags: 0x80040) == .down)
+        tracker.releaseLost()
+        #expect(!tracker.isDown)
+        #expect(tracker.flagsChanged(keyCode: 0x3D, flags: 0x80040) == .down)
+    }
 }
