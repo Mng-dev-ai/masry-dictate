@@ -16,6 +16,13 @@ final class PreferencesTests {
         Preferences(defaults, languages: languages)
     }
 
+    @Test func legacyHistoryIsDroppedEvenAfterTheMigration() {
+        defaults.set(2, forKey: "defaultsVersion")
+        defaults.set(["أهلا", "hello"], forKey: "history")
+        preferences().migrate(firstDownloadedTranslator: nil)
+        #expect(defaults.object(forKey: "history") == nil)
+    }
+
     @Test func newInstallStartsWithArabicAndNoTranslator() {
         preferences().migrate(firstDownloadedTranslator: nileChat)
         #expect(defaults.string(forKey: "target") == Preferences.arabic)

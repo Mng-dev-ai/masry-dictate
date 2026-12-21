@@ -10,6 +10,13 @@ enum Render {
     private static let appearances: [(String, NSAppearance)] = [
         ("dark", NSAppearance(named: .darkAqua)!), ("light", NSAppearance(named: .aqua)!),
     ]
+    private static let sentences: [(arabic: String, english: String)] = [
+        ("أنا هكلمك بكرة الصبح إن شاء الله", "I'll call you tomorrow morning, God willing."),
+        ("ممكن تبعتلي الملف قبل الاجتماع؟", "Can you send me the file before the meeting?"),
+        ("الطريق زحمة جدا النهارده، هتأخر شوية", "The traffic is really bad today, I'll be a little late."),
+        ("متنساش تجيب العيش وانت راجع", "Don't forget to bring bread on your way back."),
+        ("الاجتماع اتأجل لبكرة الساعة تلاتة", "The meeting was moved to tomorrow at three."),
+    ]
 
     static func write(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -63,14 +70,62 @@ enum Render {
         }
     }
 
-    private static func writeMenus(to directory: URL) throws {
-        let recent = [
-            "أنا هكلمك بكرة الصبح إن شاء الله",
-            "I'll call you tomorrow morning, God willing, and we can go over the whole plan together then.",
+    /// `count` entries, oldest first, ending now: alternately translated and Arabic only, every 100th over 5,000
+    /// characters.
+    static func historyFixture(count: Int, now: Date) -> [HistoryEntry] {
+        (0..<count).map { index in
+            let (arabic, english) = sentences[index % sentences.count]
+            let repeats = index % 100 == 99 ? 160 : 1
+            let transcript = Array(repeating: arabic, count: repeats).joined(separator: " ")
+            let translated = index % 2 == 0
+            return HistoryEntry(
+                id: UUID(), date: now - Double(count - 1 - index) * 1_800,
+                result: DictationResult(
+                    transcript: transcript,
+                    translation: translated ? Array(repeating: english, count: repeats).joined(separator: " ") : nil
+                ),
+                target: "English", speech: SpeechModel.catalog[0].repo, translator: TranslatorModel.catalog[2].repo
+            )
+        }
+    }
+
+    /// Two dictations today, one of them long, two yesterday and two on older days, in Arabic and English.
+    private static func settingsHistory(now: Date, calendar: Calendar) -> [HistoryEntry] {
+        let today = calendar.startOfDay(for: now)
+        let long = Array(repeating: sentences[2], count: 6)
+        let dated: [(Date, String, String?)] = [
+            (today - 10 * 86_400 + 18 * 3_600, sentences[3].arabic, nil),
+            (today - 3 * 86_400 + 14 * 3_600, sentences[4].arabic, sentences[4].english),
+            (today - 86_400 + 9 * 3_600, sentences[1].arabic, sentences[1].english),
+            (today - 86_400 + 21 * 3_600, sentences[0].arabic, nil),
+            (max(today, now - 3_600), long.map(\.arabic).joined(separator: " "),
+             long.map(\.english).joined(separator: " ")),
+            (max(today, now - 60), "تمام، هكلمك لما أوصل", nil),
         ]
+        return dated.map { date, transcript, translation in
+            HistoryEntry(
+                id: UUID(), date: date, result: DictationResult(transcript: transcript, translation: translation),
+                target: "English", speech: SpeechModel.catalog[0].repo, translator: TranslatorModel.catalog[2].repo
+            )
+        }
+    }
+
+    /// `MasryDictate --history-fixture <file> <count>`: writes a history file of `count` fixture entries.
+    static func writeHistoryFixture(to file: URL, count: Int) throws {
+        FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 0)
+        for entry in historyFixture(count: count, now: .now) {
+            try handle.write(contentsOf: entry.line)
+        }
+    }
+
+    private static func writeMenus(to directory: URL) throws {
         let ready = MenuState(
             status: .ready, keyLabel: HotKey.label, storedTarget: "English", translatorInUse: true,
-            languages: translationTargets.map(\.key), recent: recent, lastError: nil
+            languages: translationTargets.map(\.key), history: historyFixture(count: 2, now: .now), lastError: nil,
+            historyError: nil
         )
         var noTranslator = ready
         noTranslator.translatorInUse = false
@@ -78,17 +133,24 @@ enum Render {
         lastError.lastError = "The operation couldn't be completed. (MLX error: out of memory while allocating 2.1 GB)"
         var downloading = noTranslator
         downloading.status = .downloading(fraction: 0.42)
-        downloading.recent = []
+        downloading.history = []
         var failed = ready
         failed.status = .loadFailed
         var accessibility = ready
         accessibility.status = .accessibilityNeeded
         var microphone = ready
         microphone.status = .microphoneNeeded
+        var recentEmpty = ready
+        recentEmpty.history = []
+        var recentFull = ready
+        recentFull.history = historyFixture(count: 7, now: .now)
+        var historyError = ready
+        historyError.historyError = "You can't save the file “History.jsonl” because the volume is out of space."
         let fixtures = [
             ("ready-with-translator", ready), ("stored-english-no-translator", noTranslator),
             ("last-error", lastError), ("downloading-42", downloading), ("models-failed", failed),
             ("accessibility-needed", accessibility), ("microphone-needed", microphone),
+            ("recent-empty", recentEmpty), ("recent-full", recentFull), ("history-not-saved", historyError),
         ]
         for (name, state) in fixtures {
             try state.entries.dump().write(
@@ -104,6 +166,7 @@ enum Render {
         let nile8Bit = TranslatorModel.catalog[1].repo
         let nile4Bit = TranslatorModel.catalog[2].repo
         let folder = URL(fileURLWithPath: "/fixture")
+        let history = settingsHistory(now: .now, calendar: .current)
         let missingMicrophone = Permissions(
             microphone: .denied, accessibility: true, accessibilityGrantedThisSession: false
         )
@@ -184,6 +247,20 @@ enum Render {
                 $0.rowErrors[nile12B] = .download("The request timed out.")
                 $0.rowErrors[nile8Bit] = .load("Not enough memory to load the model: needed 6.6 GB, available 3.1 GB.")
             }),
+            ("history-empty", .history, { _ in }),
+            ("history-entries", .history, { $0.history = history }),
+            ("history-search-match", .history, {
+                $0.history = history
+                $0.historyQuery = "meeting"
+            }),
+            ("history-search-no-match", .history, {
+                $0.history = history
+                $0.historyQuery = "airport"
+            }),
+            ("history-not-saved", .history, {
+                $0.history = history
+                $0.historyError = "You can't save the file “History.jsonl” because the volume is out of space."
+            }),
         ]
         for (name, page, configure) in fixtures {
             let state = SettingsState()
@@ -199,6 +276,9 @@ enum Render {
             state.memoryGB = 16
             state.freeDiskGB = 120
             configure(state)
+            state.historySections = HistorySection.group(
+                state.history, matching: state.historyQuery, now: .now, calendar: .current
+            )
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 820, height: 640), styleMask: [.titled, .fullSizeContentView],
                 backing: .buffered, defer: false

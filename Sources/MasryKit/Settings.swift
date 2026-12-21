@@ -3,6 +3,7 @@ import AVFoundation
 public enum SettingsPage: Hashable, Sendable {
     case general
     case models
+    case history
     case permissions
 }
 

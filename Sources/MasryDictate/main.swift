@@ -11,8 +11,17 @@ if let flag = CommandLine.arguments.firstIndex(of: "--render") {
     exit(0)
 }
 
-private let historyDefaultsKey = "history"
-private let historyLimit = 10
+if let flag = CommandLine.arguments.firstIndex(of: "--history-fixture") {
+    try MainActor.assumeIsolated {
+        try Render.writeHistoryFixture(
+            to: URL(fileURLWithPath: CommandLine.arguments[flag + 1]), count: Int(CommandLine.arguments[flag + 2])!
+        )
+    }
+    exit(0)
+}
+
+private let historyFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    .appending(path: "Masry Dictate/History.jsonl")
 
 struct AppError: LocalizedError {
     let errorDescription: String?
@@ -43,10 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pillTimer: Timer?
     private var permissionTimer: Timer?
     private var hotKey: HotKey?
-
-    private var history: [String] {
-        get { UserDefaults.standard.stringArray(forKey: historyDefaultsKey) ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: historyDefaultsKey) }
+    private lazy var history = HistoryStore(file: historyFile) { [weak self] snapshot in
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self?.show(snapshot) }
+        }
     }
 
     private var modelStatus: ModelStatus {
@@ -67,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        history.load()
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -82,11 +92,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         state.onAllowMicrophone = recorder.requestAccess
         state.onOpenMicrophoneSettings = { Self.openPrivacyPane("Privacy_Microphone") }
         state.onOpenAccessibilitySettings = Self.openAccessibilitySettings
+        state.onCopy = { [weak self] in self?.copy($0) }
+        state.onClearHistory = { [weak self] in self?.history.clear() }
         flow.dictate = { [weak self] audio, target in
             guard case .ready(let dictation) = self?.models else { throw AppError("Models are not loaded") }
             return try await dictation.dictate(audio, target: target)
         }
-        flow.onDeliver = { [weak self] in self?.remember($0) }
+        flow.onDeliver = { [weak self] in self?.history.append($0) }
         flow.onChange = { [weak self] in self?.refreshStatus() }
         hotKey = HotKey(onPress: { [weak self] in self?.press() },
                         onRelease: { [weak self] in self?.release() },
@@ -113,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let state = MenuState(
             status: status, keyLabel: HotKey.label, storedTarget: preferences.target,
             translatorInUse: settings.state.translatorInUse != nil, languages: preferences.languages,
-            recent: history, lastError: flow.lastError
+            history: settings.state.history, lastError: flow.lastError, historyError: settings.state.historyError
         )
         add(state.entries, to: menu)
     }
@@ -154,8 +166,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             copy(text)
             flow.show(.copied)
             refreshStatus()
-        case .clearHistory:
-            history = []
         case .copyError(let text):
             copy(text)
         case .quit:
@@ -168,8 +178,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    private func remember(_ text: String) {
-        history = Array(([text] + history).prefix(historyLimit))
+    private func show(_ snapshot: HistorySnapshot) {
+        settings.state.history = snapshot.entries
+        settings.state.historyError = snapshot.saveError
+        settings.state.historyClearError = snapshot.clearError
     }
 
     private func showSettings(_ page: SettingsPage) {
@@ -426,9 +438,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func release() {
-        flow.release(target: effectiveTarget(
-            stored: preferences.target, translatorInUse: settings.state.translatorInUse != nil
-        ))
+        flow.release(
+            target: effectiveTarget(stored: preferences.target, translatorInUse: settings.state.translatorInUse != nil),
+            models: settings.state.speechInUse.map { ModelsInUse(speech: $0, translator: settings.state.translatorInUse) }
+        )
     }
 
     /// Shows what the pill derives from the flow, re-evaluated 20 times a second until there is nothing to show.

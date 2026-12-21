@@ -35,8 +35,8 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 - **Output** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
   "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model
   selected in Settings; a downloaded model is only used once you select it, and "Arabic only" turns translation off.
-- **Settings…** (⌘,): **General** sets the output language and opening at login; **Permissions** shows and grants
-  the two permissions; **Models** downloads, picks or deletes the speech model (Cohere Transcribe 2 Nano by default, Cohere
+- **Settings…** (⌘,): **General** sets the output language and opening at login; **History** lists every dictation
+  by day, with search and Copy; **Permissions** shows and grants the two permissions; **Models** downloads, picks or deletes the speech model (Cohere Transcribe 2 Nano by default, Cohere
   Transcribe 2, or Cohere Transcribe Arabic) and a translation model. Each translation model shows how much memory it needs and whether it suits
   this Mac:
 
@@ -46,8 +46,10 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
   | Nile-Chat 4B (8-bit) | 3.9 GB | 6.6 GB | good quality, about 0.4 s per sentence |
   | Nile-Chat 4B (4-bit) | 2.1 GB | 4.7 GB | good quality, about 0.3 s per sentence |
 
-- **Recent:** the last 10 results; click one to copy it. They are stored only on this Mac; **Clear History** removes
-  them.
+- **Recent** (menu-bar menu): the 5 newest results; click one to copy it. **Show History…** opens the History page.
+- **History:** every result, with its Arabic transcript, time, language and models, is saved with no limit to
+  `~/Library/Application Support/Masry Dictate/History.jsonl` on this Mac only. **Clear All…** on the History page
+  deletes it. If saving fails (a full disk, say), the menu and the History page say so.
 
 ## How it works
 
@@ -116,7 +118,8 @@ An optional second argument is a local MLX model directory to use as the transla
 ## Layout
 
 - `Sources/MasryEngine`: downloads/finds the models (`ModelStore`) and runs dictation (`Dictation` actor).
-- `Sources/MasryKit`: the dictation flow's pure logic (pill, job queue, ordered pasting), tested in `Tests/MasryKitTests`.
+- `Sources/MasryKit`: the pure logic (pill, job queue, ordered pasting, menu, preferences, history store and search),
+  tested in `Tests/MasryKitTests`.
 - `Sources/MasryDictate`: the menu-bar app (setup window, hotkey, recorder, overlay, paste, history, open at login).
 - `Sources/TranslatorEval`: the translation check above.
 - `assets/make_icon.swift`: draws the app icon at build time.

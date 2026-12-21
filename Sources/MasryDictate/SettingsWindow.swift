@@ -62,6 +62,19 @@ final class SettingsState: ObservableObject {
     @Published var rowErrors: [String: RowError] = [:]
     /// The model being loaded in place of the one in use.
     @Published var switching: String?
+    /// Oldest first.
+    @Published var history: [HistoryEntry] = [] {
+        didSet { regroupHistory(after: 0) }
+    }
+    @Published var historyQuery = "" {
+        didSet { regroupHistory(after: 0.15) }
+    }
+    /// The history matching the query, grouped by day.
+    @Published var historySections: [HistorySection] = []
+    /// Why the last history entry wasn't saved.
+    @Published var historyError: String?
+    @Published var historyClearError: String?
+    private var grouping: Task<Void, Never>?
 
     let chip = SettingsState.chipName()
     var memoryGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
@@ -77,9 +90,26 @@ final class SettingsState: ObservableObject {
     var onAllowMicrophone: () -> Void = {}
     var onOpenMicrophoneSettings: () -> Void = {}
     var onOpenAccessibilitySettings: () -> Void = {}
+    var onCopy: (String) -> Void = { _ in }
+    var onClearHistory: () -> Void = {}
 
     var effectiveTarget: String? {
         MasryKit.effectiveTarget(stored: storedTarget, translatorInUse: translatorInUse != nil)
+    }
+
+    /// Groups the history matching the query off the main thread after `delay` seconds, unless asked again first.
+    private func regroupHistory(after delay: Double) {
+        grouping?.cancel()
+        let (entries, query) = (history, historyQuery)
+        grouping = Task {
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            let sections = await Task.detached {
+                HistorySection.group(entries, matching: query, now: .now, calendar: .current)
+            }.value
+            guard !Task.isCancelled else { return }
+            historySections = sections
+        }
     }
 
     static func measureFreeDiskGB() -> Double {
@@ -97,7 +127,7 @@ final class SettingsState: ObservableObject {
     }
 }
 
-/// The Settings window: a sidebar of pages for general options, models and permissions.
+/// The Settings window: a sidebar of pages for general options, models, history and permissions.
 @MainActor
 final class SettingsWindow {
     let state = SettingsState()
@@ -141,6 +171,7 @@ struct SettingsView: View {
                     switch state.page {
                     case .general: GeneralPage(state: state)
                     case .models: ModelsPage(state: state)
+                    case .history: HistoryPage(state: state)
                     case .permissions: PermissionsPage(state: state)
                     }
                 }
@@ -161,6 +192,7 @@ struct SettingsView: View {
             List(selection: Binding(get: { state.page }, set: { $0.map { state.page = $0 } })) {
                 Label("General", systemImage: "gearshape").tag(SettingsPage.general)
                 Label("Models", systemImage: "cpu").tag(SettingsPage.models)
+                Label("History", systemImage: "clock.arrow.circlepath").tag(SettingsPage.history)
                 HStack {
                     Label("Permissions", systemImage: "lock.shield")
                     Spacer()

@@ -2,6 +2,8 @@ import AppKit
 import MasryKit
 import Testing
 
+private let inUse = ModelsInUse(speech: "nano", translator: "nile-chat")
+
 /// Fakes the recorder, clipboard, key poster, frontmost app, clock and model, and logs what the flow does to them.
 @MainActor
 private final class FakeSystem: AudioRecorder, Clipboard, KeyPoster, FrontmostAppLookup, TimeSource {
@@ -13,7 +15,7 @@ private final class FakeSystem: AudioRecorder, Clipboard, KeyPoster, FrontmostAp
     var frontmostPID: pid_t? = 1
     var now = Date(timeIntervalSinceReferenceDate: 0)
     var activeDictations = 0
-    private var dictations: [CheckedContinuation<String, Error>] = []
+    private var dictations: [CheckedContinuation<DictationResult, Error>] = []
     private var sleeps: [CheckedContinuation<Void, Never>] = []
 
     var contents: ClipboardContents = [[(.string, Data("original".utf8))]] {
@@ -34,7 +36,7 @@ private final class FakeSystem: AudioRecorder, Clipboard, KeyPoster, FrontmostAp
         await withCheckedContinuation { sleeps.append($0) }
     }
 
-    func dictate(_ audio: URL, _ target: String?) async throws -> String {
+    func dictate(_ audio: URL, _ target: String?) async throws -> DictationResult {
         activeDictations += 1
         defer { activeDictations -= 1 }
         return try await withCheckedThrowingContinuation { dictations.append($0) }
@@ -45,8 +47,9 @@ private final class FakeSystem: AudioRecorder, Clipboard, KeyPoster, FrontmostAp
         contents = [[(.string, Data(text.utf8))]]
     }
 
-    func finishDictation(_ result: Result<String, Error>) async {
-        dictations.removeFirst().resume(with: result)
+    /// Finishes the oldest dictation with `result` as the transcript, translated to `translation` if given.
+    func finishDictation(_ result: Result<String, Error>, translation: String? = nil) async {
+        dictations.removeFirst().resume(with: result.map { DictationResult(transcript: $0, translation: translation) })
         await settle()
     }
 
@@ -91,7 +94,7 @@ private func dictateOnce(_ flow: DictationFlow, _ system: FakeSystem, target: St
     flow.press(notReady: nil)
     system.now += 1
     system.nextStop = .audio(audioFile())
-    flow.release(target: target)
+    flow.release(target: target, models: inUse)
     await settle()
 }
 
@@ -118,7 +121,7 @@ struct DictationFlowTests {
         flow.press(notReady: nil)
         system.now += 0.1
         system.nextStop = .tooShort
-        flow.release(target: nil)
+        flow.release(target: nil, models: inUse)
         #expect(flow.pill == Notice.hint(key: "right ⌘").content)
         #expect(flow.isIdle)
         system.now += 1.5
@@ -150,7 +153,7 @@ struct DictationFlowTests {
         let (flow, system) = makeFlow()
         flow.press(notReady: nil)
         system.now += 0.1
-        flow.release(target: nil)
+        flow.release(target: nil, models: inUse)
         flow.press(notReady: nil)
         system.now += 0.3
         #expect(flow.pill == .listening)
@@ -187,13 +190,37 @@ struct DictationFlowTests {
     @Test func emptyResultShowsNoTextAndPastesNothing() async {
         let (flow, system) = makeFlow()
         var delivered: [String] = []
-        flow.onDeliver = { delivered.append($0) }
+        flow.onDeliver = { delivered.append($0.output) }
         await dictateOnce(flow, system)
         await system.finishDictation(.success(""))
         #expect(flow.pill == Notice.noText.content)
         #expect(!system.log.contains("post ⌘V"))
         #expect(system.clipboardText == "original")
         #expect(delivered.isEmpty)
+    }
+
+    @Test func deliveredEntryRecordsTheKeyUpAndTheTranslatorOnlyForATranslation() async {
+        let (flow, system) = makeFlow()
+        var delivered: [HistoryEntry] = []
+        flow.onDeliver = { delivered.append($0) }
+        await dictateOnce(flow, system, target: "English")
+        let keyUp = system.now
+        await dictateOnce(flow, system, target: "English")
+        system.now += 5
+        await system.finishDictation(.success("أهلا"), translation: "Hello")
+        await system.finishDictation(.success("لأ"))
+        await system.finishSleep()
+        let id = UUID()
+        #expect(delivered.map { var entry = $0; entry.id = id; return entry } == [
+            HistoryEntry(
+                id: id, date: keyUp, output: "Hello", transcript: "أهلا", language: "English",
+                speech: "nano", translator: "nile-chat"
+            ),
+            HistoryEntry(
+                id: id, date: keyUp + 1, output: "لأ", transcript: "لأ", language: nil, speech: "nano",
+                translator: nil
+            ),
+        ])
     }
 
     @Test func failureShowsTheNoticeAndSetsLastError() async {
@@ -226,7 +253,7 @@ struct DictationFlowTests {
         system.frontmostPID = 2
         system.now += 1
         system.nextStop = .audio(audioFile())
-        flow.release(target: nil)
+        flow.release(target: nil, models: inUse)
         await settle()
         await system.finishDictation(.success("hello"))
         #expect(system.log.last == "wait 0.5")
@@ -244,7 +271,7 @@ struct DictationFlowTests {
     @Test func nothingIsDeliveredWhileTheKeyIsDown() async {
         let (flow, system) = makeFlow()
         var delivered: [String] = []
-        flow.onDeliver = { delivered.append($0) }
+        flow.onDeliver = { delivered.append($0.output) }
         await dictateOnce(flow, system)
         await dictateOnce(flow, system)
         flow.press(notReady: nil)
@@ -256,7 +283,7 @@ struct DictationFlowTests {
         #expect(delivered.isEmpty)
         #expect(!system.log.contains("post ⌘V"))
 
-        flow.release(target: nil)
+        flow.release(target: nil, models: inUse)
         await settle()
         #expect(delivered == ["first"])
         await system.finishSleep()
@@ -269,7 +296,7 @@ struct DictationFlowTests {
         flow.press(notReady: nil)
         await system.finishDictation(.success("hello"))
         system.nextStop = .tooShort
-        flow.release(target: nil)
+        flow.release(target: nil, models: inUse)
         #expect(system.clipboardText == "hello")
         #expect(system.log.contains("post ⌘V"))
     }
@@ -285,8 +312,8 @@ struct DictationFlowTests {
         let allowed = Permissions(microphone: .authorized, accessibility: true, accessibilityGrantedThisSession: false)
         let menu = MenuState(
             status: Status(models: .ready, permissions: allowed, recording: flow.isRecording, working: flow.pendingWork),
-            keyLabel: "right ⌘", storedTarget: "English", translatorInUse: true, languages: ["English"], recent: [],
-            lastError: nil
+            keyLabel: "right ⌘", storedTarget: "English", translatorInUse: true, languages: ["English"], history: [],
+            lastError: nil, historyError: nil
         )
         #expect(menu.entries.prefix(2) == [
             .item(MenuItem("Preparing English text…", enabled: false)), .separator,
@@ -342,7 +369,7 @@ struct DictationFlowTests {
         #expect(!flow.isIdle)
         system.now += 1
         system.nextStop = .audio(audioFile())
-        flow.release(target: nil)
+        flow.release(target: nil, models: inUse)
         #expect(!flow.isIdle)
         await settle()
         await system.finishDictation(.success("hello"))
@@ -362,7 +389,7 @@ struct DictationFlowTests {
         system.access = .denied
         flow.press(notReady: nil)
         #expect(flow.pill == Notice.micDenied.content)
-        flow.release(target: nil)
+        flow.release(target: nil, models: inUse)
 
         system.access = .notDetermined
         system.now += 3

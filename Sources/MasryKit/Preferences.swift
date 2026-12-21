@@ -9,6 +9,7 @@ public final class Preferences {
     private static let translatorKey = "translator"
     private static let targetKey = "target"
     private static let launchedBeforeKey = "launchedBefore"
+    private static let legacyHistoryKey = "history"
 
     /// The languages a translator can produce.
     public let languages: [String]
@@ -21,8 +22,9 @@ public final class Preferences {
 
     /// Upgrades the stored choices once: an existing install keeps translating (to English unless a language was
     /// chosen) with `firstDownloadedTranslator`, the translator it used to fall back to; a new install starts with
-    /// Egyptian Arabic and no translator.
+    /// Egyptian Arabic and no translator. The recent results older versions kept are dropped, on every launch.
     public func migrate(firstDownloadedTranslator: String?) {
+        defaults.removeObject(forKey: Self.legacyHistoryKey)
         guard defaults.integer(forKey: Self.versionKey) < 2 else { return }
         let existing = speech != nil
         let stored = defaults.string(forKey: Self.targetKey)

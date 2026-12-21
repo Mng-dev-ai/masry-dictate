@@ -66,6 +66,17 @@ public func effectiveTarget(stored: String?, translatorInUse: Bool) -> String? {
     translatorInUse ? stored : nil
 }
 
+/// The models in use at key-up, by repo id.
+public struct ModelsInUse: Equatable, Sendable {
+    public var speech: String
+    public var translator: String?
+
+    public init(speech: String, translator: String?) {
+        self.speech = speech
+        self.translator = translator
+    }
+}
+
 /// Hold-to-talk dictation: records while the key is held, transcribes recordings one at a time in key-up order, and
 /// delivers each result once the key is up and the previous paste has finished.
 @MainActor
@@ -73,8 +84,10 @@ public final class DictationFlow {
     private struct Job {
         let id = UUID()
         let audio: URL
+        let keyUpDate: Date
         /// Nil means Egyptian Arabic.
         let target: String?
+        let models: ModelsInUse
         /// The app frontmost at key-up, which the result is pasted into.
         let destination: pid_t?
         var phase = Phase.queued
@@ -83,7 +96,7 @@ public final class DictationFlow {
     private enum Phase: Equatable {
         case queued
         case processing
-        case done(String)
+        case done(DictationResult)
         case failed(String)
 
         var isFinished: Bool {
@@ -94,9 +107,11 @@ public final class DictationFlow {
         }
     }
 
-    public var dictate: @MainActor (_ audio: URL, _ target: String?) async throws -> String = { _, _ in "" }
+    public var dictate: @MainActor (_ audio: URL, _ target: String?) async throws -> DictationResult = { _, _ in
+        DictationResult(transcript: "", translation: nil)
+    }
     /// Called with each non-empty result as it is delivered.
-    public var onDeliver: (String) -> Void = { _ in }
+    public var onDeliver: (HistoryEntry) -> Void = { _ in }
     public var onChange: () -> Void = {}
     /// The full message of the last failed dictation, until a result is delivered.
     public private(set) var lastError: String?
@@ -179,20 +194,24 @@ public final class DictationFlow {
         onChange()
     }
 
-    /// The dictation key went up. `target` is the output language at key-up, nil meaning Egyptian Arabic.
-    public func release(target: String?) {
+    /// The dictation key went up. `target` is the output language at key-up, nil meaning Egyptian Arabic; `models`
+    /// is nil while none are loaded, when no recording can have started.
+    public func release(target: String?, models: ModelsInUse?) {
         keyIsDown = false
         if recordingStart != nil {
             recordingStart = nil
-            switch recorder.stop() {
-            case .tooShort: show(.hint(key: keyLabel))
-            case .audio(let audio):
-                jobs.append(Job(audio: audio, target: target, destination: apps.frontmostPID))
+            switch (recorder.stop(), models) {
+            case (.tooShort, _): show(.hint(key: keyLabel))
+            case (.audio(let audio), let models?):
+                jobs.append(Job(
+                    audio: audio, keyUpDate: clock.now, target: target, models: models, destination: apps.frontmostPID
+                ))
                 if !workerRunning {
                     workerRunning = true
                     Task { await work() }
                 }
-            case nil: break
+            case (.audio(let audio), nil): try? FileManager.default.removeItem(at: audio)
+            case (nil, _): break
             }
         }
         deliver()
@@ -227,11 +246,15 @@ public final class DictationFlow {
             case .failed(let message):
                 lastError = message
                 show(.failed)
-            case .done(let text) where text.isEmpty:
+            case .done(let result) where result.output.isEmpty:
                 show(.noText)
-            case .done(let text):
+            case .done(let result):
+                let text = result.output
                 lastError = nil
-                onDeliver(text)
+                onDeliver(HistoryEntry(
+                    id: job.id, date: job.keyUpDate, result: result, target: job.target, speech: job.models.speech,
+                    translator: job.models.translator
+                ))
                 if !poster.canPost {
                     copy(text)
                     show(.copiedNoAccess)

@@ -1,3 +1,4 @@
+import Foundation
 import MasryKit
 import Testing
 
@@ -5,17 +6,18 @@ private let languages = ["English", "French", "German", "Spanish", "Italian", "P
 
 private let ready = MenuState(
     status: .ready, keyLabel: "right ⌘", storedTarget: "English", translatorInUse: true, languages: languages,
-    recent: ["أهلا", String(repeating: "a", count: 61)], lastError: nil
+    history: [entry(String(repeating: "a", count: 61)), entry("أهلا")], lastError: nil, historyError: nil
 )
 
 private let allowed = Permissions(microphone: .authorized, accessibility: true, accessibilityGrantedThisSession: false)
 
 private let recent = """
     Recent ▸
-      أهلا — tooltip: Click to copy
-      \(String(repeating: "a", count: 60))… — tooltip: Click to copy
+      Click to copy [disabled]
+      أهلا — tooltip: أهلا
+      \(String(repeating: "a", count: 60))… — tooltip: \(String(repeating: "a", count: 61))
       ---
-      Clear History
+      Show History…
 
     """
 
@@ -98,13 +100,15 @@ struct MenuTests {
             models: .downloading(fraction: 0.42), permissions: allowed, recording: false, working: nil
         )
         state.translatorInUse = false
-        state.recent = []
+        state.history = []
         #expect(state.entries.dump() == """
             Downloading speech model… 42%
 
             """ + arabicOutput + """
             Recent ▸
               Nothing yet [disabled]
+              ---
+              Show History…
 
             """ + footer)
         #expect(state.status.symbol == "arrow.down.circle")
@@ -145,15 +149,37 @@ struct MenuTests {
             Issue.record("no Recent or Output item")
             return
         }
-        #expect(recent.submenu?[1] == .item(MenuItem(
+        #expect(recent.submenu?[2] == .item(MenuItem(
             String(repeating: "a", count: 60) + "…", action: .copyRecent(String(repeating: "a", count: 61)),
-            toolTip: "Click to copy"
+            toolTip: String(repeating: "a", count: 61)
         )))
+        #expect(recent.submenu?.last == .item(MenuItem("Show History…", action: .open(.history))))
         #expect(output.submenu?.last == .item(MenuItem("Set Up Translation…", action: .open(.models))))
         for models in [ModelStatus.failed, .needsDownload, .downloading(fraction: 0.42)] {
             state.status = Status(models: models, permissions: allowed, recording: false, working: nil)
             #expect(state.entries.first == .item(MenuItem(state.status.text, action: .open(.models))))
         }
+    }
+
+    @Test func recentShowsTheFiveNewestOnOneLine() {
+        var state = ready
+        state.history = (1...7).map { entry("line \($0)\n  next") }
+        guard case .item(let recent) = state.entries[4] else {
+            Issue.record("no Recent item")
+            return
+        }
+        #expect(recent.submenu?.map(\.title) == [
+            "Click to copy", "line 7 next", "line 6 next", "line 5 next", "line 4 next", "line 3 next", "", "Show History…",
+        ])
+        #expect(recent.submenu?[1] == .item(MenuItem(
+            "line 7 next", action: .copyRecent("line 7\n  next"), toolTip: "line 7\n  next"
+        )))
+    }
+
+    @Test func historyErrorOpensHistory() {
+        var state = ready
+        state.historyError = "The disk is full."
+        #expect(state.entries[5] == .item(MenuItem("History not saved: The disk is full.", action: .open(.history))))
     }
 
     @Test func permissionStatusOpensPermissions() {
@@ -163,5 +189,19 @@ struct MenuTests {
             "Microphone access needed", action: .open(.permissions)
         )))
         #expect(state.status.symbol == "mic.slash")
+    }
+}
+
+private func entry(_ output: String) -> HistoryEntry {
+    HistoryEntry(
+        id: UUID(), date: Date(timeIntervalSinceReferenceDate: 0), output: output, transcript: output, language: nil,
+        speech: "nano", translator: nil
+    )
+}
+
+extension MenuEntry {
+    fileprivate var title: String {
+        guard case .item(let item) = self else { return "" }
+        return item.title
     }
 }

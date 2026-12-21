@@ -97,7 +97,6 @@ public struct MenuItem: Equatable, Sendable {
         /// Nil means Egyptian Arabic.
         case selectTarget(String?)
         case copyRecent(String)
-        case clearHistory
         case copyError(String)
         case quit
     }
@@ -133,21 +132,24 @@ public struct MenuState: Sendable {
     public var storedTarget: String?
     public var translatorInUse: Bool
     public var languages: [String]
-    /// Newest first.
-    public var recent: [String]
+    /// Oldest first.
+    public var history: [HistoryEntry]
     public var lastError: String?
+    /// Why the last history entry wasn't saved.
+    public var historyError: String?
 
     public init(
         status: Status, keyLabel: String, storedTarget: String?, translatorInUse: Bool, languages: [String],
-        recent: [String], lastError: String?
+        history: [HistoryEntry], lastError: String?, historyError: String?
     ) {
         self.status = status
         self.keyLabel = keyLabel
         self.storedTarget = storedTarget
         self.translatorInUse = translatorInUse
         self.languages = languages
-        self.recent = recent
+        self.history = history
         self.lastError = lastError
+        self.historyError = historyError
     }
 
     public var entries: [MenuEntry] {
@@ -160,6 +162,9 @@ public struct MenuState: Sendable {
             entries.append(.item(MenuItem(
                 "Last error: \(lastError.prefix(60))", action: .copyError(lastError), toolTip: "Click to copy full error"
             )))
+        }
+        if let historyError {
+            entries.append(.item(MenuItem("History not saved: \(historyError)", action: .open(.history))))
         }
         entries += [
             .separator,
@@ -186,13 +191,16 @@ public struct MenuState: Sendable {
         return MenuItem("Output: \(effective ?? "Egyptian Arabic")", submenu: languageEntries)
     }
 
+    /// The 5 newest outputs, on one line each and cut at 60 characters, then "Show History…".
     private var recentEntries: [MenuEntry] {
-        guard !recent.isEmpty else { return [.item(MenuItem("Nothing yet", enabled: false))] }
-        return recent.map { text in
-            .item(MenuItem(
-                text.count > 60 ? text.prefix(60) + "…" : text, action: .copyRecent(text), toolTip: "Click to copy"
+        let showHistory: [MenuEntry] = [.separator, .item(MenuItem("Show History…", action: .open(.history)))]
+        guard !history.isEmpty else { return [.item(MenuItem("Nothing yet", enabled: false))] + showHistory }
+        return [.item(MenuItem("Click to copy", enabled: false))] + history.suffix(5).reversed().map { entry in
+            let text = entry.output.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return .item(MenuItem(
+                text.count > 60 ? text.prefix(60) + "…" : text, action: .copyRecent(entry.output), toolTip: entry.output
             ))
-        } + [.separator, .item(MenuItem("Clear History", action: .clearHistory))]
+        } + showHistory
     }
 }
 

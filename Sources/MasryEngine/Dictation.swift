@@ -1,5 +1,6 @@
 import Foundation
 import HuggingFace
+import MasryKit
 import MLX
 import MLXAudioCore
 import MLXAudioSTT
@@ -50,11 +51,11 @@ public actor Dictation {
     }
 
     /// Transcribes Egyptian Arabic speech, then translates it unless `target` is nil or there is no translator.
-    public func dictate(_ audio: URL, target: String?) async throws -> String {
+    public func dictate(_ audio: URL, target: String?) async throws -> DictationResult {
         let (_, samples) = try loadAudioArray(from: audio, sampleRate: 16_000)
         let arabic = try Self.transcribe(samples, with: asr).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let target, !arabic.isEmpty else { return arabic }
-        return try await translate(arabic, to: target) ?? arabic
+        guard let target, !arabic.isEmpty else { return DictationResult(transcript: arabic, translation: nil) }
+        return DictationResult(transcript: arabic, translation: try await translate(arabic, to: target))
     }
 
     /// The translation, or nil when there is no translator.
