@@ -1,10 +1,23 @@
 import AVFoundation
+import MasryKit
 
 /// Records the default microphone to a 16 kHz mono WAV, the format the speech model expects.
 @MainActor
-final class Recorder {
+final class Recorder: AudioRecorder {
     private var recorder: AVAudioRecorder?
     private var url: URL?
+
+    var access: MicrophoneAccess {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: .authorized
+        case .notDetermined: .notDetermined
+        default: .denied
+        }
+    }
+
+    func requestAccess() {
+        AVCaptureDevice.requestAccess(for: .audio) { _ in }
+    }
 
     func start() throws {
         let url = FileManager.default.temporaryDirectory
@@ -31,8 +44,7 @@ final class Recorder {
         return max(0, min(1, (decibels + 50) / 40))
     }
 
-    /// Returns the recording, or nil when it was too short to hold speech.
-    func stop() -> URL? {
+    func stop() -> RecordingResult? {
         guard let recorder, let url else { return nil }
         let duration = recorder.currentTime
         recorder.stop()
@@ -40,8 +52,8 @@ final class Recorder {
         self.url = nil
         if duration < 0.4 {
             try? FileManager.default.removeItem(at: url)
-            return nil
+            return .tooShort
         }
-        return url
+        return .audio(url)
     }
 }

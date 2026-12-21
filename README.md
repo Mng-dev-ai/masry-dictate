@@ -27,9 +27,11 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 
 ## Use
 
-- **Dictate:** click into any text field, hold **right ⌘**, speak, and let go. A small pill near the pointer shows a
-  level meter while you speak and "Translating" while it works; the result is pasted at the cursor and your
-  clipboard is restored. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still work.
+- **Dictate:** click into any text field, hold **right ⌘**, speak, and let go. A small pill at the bottom of the
+  screen shows a level meter while you speak and "Transcribing…" (or "Preparing English text…") while it works; the
+  result is pasted at the cursor and your clipboard is restored. You can start the next dictation while one is still
+  working; results paste in order. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still
+  work.
 - **Output Language** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
   "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model.
 - **Settings…** (⌘,): download, pick or delete the speech model (Cohere Transcribe 2 Nano by default, Cohere
@@ -73,6 +75,7 @@ Xcode 27 (mlx-audio-swift needs Swift 6.3+).
 ```sh
 ./build.sh            # build/Masry Dictate.app, signed with your "Apple Development" certificate
 ./make_installer.sh   # build/Masry Dictate.dmg (drag to Applications)
+swift test --filter MasryKitTests   # unit tests of the dictation flow (MasryKit has no MLX code)
 ```
 
 - `build.sh` uses `xcodebuild` rather than `swift build`, because only Xcode compiles MLX's Metal shaders. It turns
@@ -112,6 +115,7 @@ An optional second argument is a local MLX model directory to use as the transla
 ## Layout
 
 - `Sources/MasryEngine`: downloads/finds the models (`ModelStore`) and runs dictation (`Dictation` actor).
+- `Sources/MasryKit`: the dictation flow's pure logic (pill, job queue, ordered pasting), tested in `Tests/MasryKitTests`.
 - `Sources/MasryDictate`: the menu-bar app (setup window, hotkey, recorder, overlay, paste, history, open at login).
 - `Sources/TranslatorEval`: the translation check above.
 - `assets/make_icon.swift`: draws the app icon at build time.

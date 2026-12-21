@@ -1,7 +1,16 @@
 import AppKit
 import AVFoundation
 import MasryEngine
+import MasryKit
 import ServiceManagement
+
+if let flag = CommandLine.arguments.firstIndex(of: "--render") {
+    try MainActor.assumeIsolated {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        try Render.write(to: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+    }
+    exit(0)
+}
 
 private let noTranslation = "Egyptian Arabic (no translation)"
 private let languages = [noTranslation] + translationTargets.map(\.key)
@@ -29,16 +38,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let recentMenu = NSMenu()
+    private let lastErrorItem = NSMenuItem(title: "", action: #selector(copyLastError(_:)), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
     private var models = ModelState.loading
     private let recorder = Recorder()
     private let overlay = Overlay()
     private let settings = SettingsWindow()
+    private lazy var flow = DictationFlow(
+        keyLabel: HotKey.label, recorder: recorder, clipboard: NSPasteboard.general, poster: Paster(),
+        apps: NSWorkspace.shared, clock: SystemClock()
+    )
     private var modelDownload: Task<Void, Never>?
-    private var meterTimer: Timer?
+    private var pillTimer: Timer?
     private var hotKey: HotKey?
-    private var isRecording = false
-    private var inFlight = 0
 
     private var target: String {
         get {
@@ -72,10 +84,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         state.onDownload = { [weak self] in self?.download($0) }
         state.onCancelDownload = { [weak self] in self?.modelDownload?.cancel() }
         state.onDelete = { [weak self] in self?.delete($0) }
+        flow.dictate = { [weak self] audio, target in
+            guard case .ready(let dictation) = self?.models else { throw AppError("Models are not loaded") }
+            return try await dictation.dictate(audio, target: target)
+        }
+        flow.onDeliver = { [weak self] in self?.remember($0) }
+        flow.onChange = { [weak self] in self?.refreshStatus() }
         Task { await prepareModels() }
-        hotKey = HotKey(onPress: { [weak self] in self?.startRecording() },
-                        onRelease: { [weak self] in self?.stopRecording() },
-                        onInterrupt: { [weak self] in self?.cancelRecording() })
+        hotKey = HotKey(onPress: { [weak self] in self?.press() },
+                        onRelease: { [weak self] in self?.release() },
+                        onInterrupt: { [weak self] in self?.flow.interrupt() })
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
@@ -104,6 +122,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         menu.addItem(recentItem)
         rebuildRecentMenu()
 
+        lastErrorItem.target = self
+        lastErrorItem.toolTip = "Click to copy full error"
+        menu.addItem(lastErrorItem)
         loginItem.target = self
         menu.addItem(loginItem)
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
@@ -127,6 +148,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        lastErrorItem.isHidden = flow.lastError == nil
+        lastErrorItem.title = "Last error: \(flow.lastError?.prefix(60) ?? "")"
+        lastErrorItem.representedObject = flow.lastError
+    }
+
+    @objc private func copyLastError(_ sender: NSMenuItem) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(sender.representedObject as! String, forType: .string)
     }
 
     @objc private func toggleOpenAtLogin() {
@@ -240,8 +269,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func select(_ repo: String) {
-        guard !isRecording, case .ready(let dictation) = models, let folder = settings.state.downloaded[repo]
-        else { return NSSound.beep() }
+        guard flow.isIdle, case .ready(let dictation) = models, let folder = settings.state.downloaded[repo]
+        else { return }
         models = .loading
         refreshStatus()
         Task {
@@ -303,61 +332,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
-    private func startRecording() {
-        guard !isRecording, case .ready = models else { return NSSound.beep() }
-        do {
-            try recorder.start()
-            isRecording = true
-            overlay.showListening()
-            meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self.map { $0.overlay.update(level: $0.recorder.level) } }
-            }
-        } catch {
-            show(error: error)
+    private func press() {
+        overlay.moveToPointerScreen()
+        let notReady: Notice? = switch models {
+        case .ready: nil
+        case .loading: .loading
+        case .downloading: .downloading(fraction: settings.state.download?.fraction ?? 0)
+        case .needsDownload: .noModel
+        case .failed: .loadFailed
         }
-        refreshStatus()
+        flow.press(notReady: notReady)
     }
 
-    private func cancelRecording() {
-        guard isRecording else { return }
-        isRecording = false
-        meterTimer?.invalidate()
-        if let audio = recorder.stop() { try? FileManager.default.removeItem(at: audio) }
-        refreshStatus()
+    private func release() {
+        let stored = target == noTranslation ? nil : target
+        flow.release(target: effectiveTarget(stored: stored, translatorInUse: settings.state.translatorInUse != nil))
     }
 
-    private func stopRecording() {
-        guard isRecording else { return }
-        isRecording = false
-        meterTimer?.invalidate()
-        guard let audio = recorder.stop(), case .ready(let dictation) = models else { return refreshStatus() }
-        inFlight += 1
-        refreshStatus()
-        let language = target == noTranslation ? nil : target
-        Task {
-            let result: Result<String, Error>
-            do {
-                result = .success(try await dictation.dictate(audio, target: language))
-            } catch {
-                result = .failure(error)
+    /// Shows what the pill derives from the flow, re-evaluated 20 times a second until there is nothing to show.
+    private func updatePill() {
+        if let content = flow.pill {
+            overlay.show(content, level: recorder.level)
+        } else {
+            overlay.hide()
+            if flow.isIdle {
+                pillTimer?.invalidate()
+                pillTimer = nil
             }
-            try? FileManager.default.removeItem(at: audio)
-            inFlight -= 1
-            switch result {
-            case .success(let text) where !text.isEmpty && AXIsProcessTrusted():
-                remember(text)
-                Paster.insert(text)
-            case .success(let text) where !text.isEmpty:
-                remember(text)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-                show(error: AppError(
-                    "Can't type into other apps until Masry Dictate is allowed in System Settings → "
-                    + "Privacy & Security → Accessibility. The text is on your clipboard."))
-            case .success: break
-            case .failure(let error): show(error: error)
-            }
-            refreshStatus()
         }
     }
 
@@ -368,8 +369,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         case .downloading: (symbol, text) = ("arrow.down.circle", "Downloading the speech model. Settings…")
         case .loading: (symbol, text) = ("hourglass", "Loading models…")
         case .failed(let reason): (symbol, text) = ("exclamationmark.triangle", reason)
-        case .ready where isRecording: (symbol, text) = ("mic.fill", "Listening…")
-        case .ready where inFlight > 0: (symbol, text) = ("ellipsis.circle", "Transcribing…")
+        case .ready where flow.isRecording: (symbol, text) = ("mic.fill", "Listening…")
+        case .ready where !flow.isIdle: (symbol, text) = ("ellipsis.circle", "Transcribing…")
         case .ready: (symbol, text) = ("mic", "Ready")
         }
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: text)
@@ -381,10 +382,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         default:
             statusLine.action = nil
         }
-        if case .ready = models { settings.state.canSwitch = true } else { settings.state.canSwitch = false }
-        if !isRecording {
-            inFlight > 0 ? overlay.showWorking() : overlay.hide()
+        if case .ready = models { settings.state.canSwitch = flow.isIdle } else { settings.state.canSwitch = false }
+        if pillTimer == nil {
+            pillTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updatePill() }
+            }
         }
+        updatePill()
     }
 
     private func show(error: Error) {

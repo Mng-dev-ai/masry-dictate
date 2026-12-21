@@ -1,6 +1,8 @@
 import AppKit
+import MasryKit
 
-/// Floating pill near the mouse pointer: a live level meter while listening, then a spinner while translating.
+/// Floating pill near the bottom of the screen: a live level meter while listening, a spinner while working, or a
+/// notice.
 @MainActor
 final class Overlay {
     private let panel: NSPanel
@@ -8,6 +10,9 @@ final class Overlay {
     private let label = NSTextField(labelWithString: "")
     private let meter = LevelMeter()
     private let spinner = NSProgressIndicator()
+    private let stack: NSStackView
+    private var visibleFrame = NSScreen.main!.visibleFrame
+    private var shown: PillContent?
 
     init() {
         panel = NSPanel(
@@ -31,16 +36,18 @@ final class Overlay {
         background.layer?.masksToBounds = true
 
         label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         spinner.style = .spinning
         spinner.controlSize = .small
-        let stack = NSStackView(views: [icon, label, meter, spinner])
+        stack = NSStackView(views: [icon, spinner, label, meter])
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         stack.translatesAutoresizingMaskIntoConstraints = false
         background.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+            stack.centerXAnchor.constraint(equalTo: background.centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: background.leadingAnchor),
             stack.centerYAnchor.constraint(equalTo: background.centerYAnchor),
             meter.widthAnchor.constraint(equalToConstant: 44),
             meter.heightAnchor.constraint(equalToConstant: 18),
@@ -48,45 +55,54 @@ final class Overlay {
         panel.contentView = background
     }
 
-    func showListening() {
-        configure(symbol: "mic.fill", tint: .systemRed, text: "Listening", busy: false)
-        meter.level = 0
-        placeNearMouse()
-        panel.orderFrontRegardless()
+    /// Moves the pill to the screen holding the pointer. Called at key-down only.
+    func moveToPointerScreen() {
+        let mouse = NSEvent.mouseLocation
+        visibleFrame = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!).visibleFrame
+        shown = nil
     }
 
-    func update(level: Float) {
+    func show(_ content: PillContent, level: Float) {
         meter.level = CGFloat(level)
-    }
-
-    func showWorking() {
-        configure(symbol: "character.bubble", tint: .labelColor, text: "Translating", busy: true)
+        if content != shown { configure(content) }
         panel.orderFrontRegardless()
     }
 
     func hide() {
+        shown = nil
         spinner.stopAnimation(nil)
         panel.orderOut(nil)
     }
 
-    private func configure(symbol: String, tint: NSColor, text: String, busy: Bool) {
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: text)
-        icon.contentTintColor = tint
-        label.stringValue = text
-        meter.isHidden = busy
-        spinner.isHidden = !busy
-        busy ? spinner.startAnimation(nil) : spinner.stopAnimation(nil)
+    /// The pill drawn offscreen as PNG, for `--render`.
+    func png(_ content: PillContent, level: Float, appearance: NSAppearance) -> Data {
+        panel.appearance = appearance
+        meter.level = CGFloat(level)
+        configure(content)
+        let view = panel.contentView!
+        view.layoutSubtreeIfNeeded()
+        let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        appearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: bitmap) }
+        return bitmap.representation(using: .png, properties: [:])!
     }
 
-    private func placeNearMouse() {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!
-        let size = panel.frame.size
-        var origin = NSPoint(x: mouse.x - size.width / 2, y: mouse.y - size.height - 24)
-        let bounds = screen.visibleFrame
-        origin.x = min(max(origin.x, bounds.minX + 8), bounds.maxX - size.width - 8)
-        if origin.y < bounds.minY + 8 { origin.y = mouse.y + 24 }
-        panel.setFrameOrigin(origin)
+    private func configure(_ content: PillContent) {
+        shown = content
+        switch content.kind {
+        case .listening:
+            icon.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: content.text)
+            icon.contentTintColor = .systemRed
+        case .working: break
+        case .notice(let symbol):
+            icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: content.text)
+            icon.contentTintColor = .labelColor
+        }
+        icon.isHidden = content.kind == .working
+        spinner.isHidden = content.kind != .working
+        content.kind == .working ? spinner.startAnimation(nil) : spinner.stopAnimation(nil)
+        meter.isHidden = content.kind != .listening
+        label.stringValue = content.text
+        panel.setFrame(PillContent.frame(fittingWidth: stack.fittingSize.width, in: visibleFrame), display: true)
     }
 }
 

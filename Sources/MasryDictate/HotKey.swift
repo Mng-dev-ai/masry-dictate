@@ -11,7 +11,7 @@ final class HotKey {
     private let onPress: () -> Void
     private let onRelease: () -> Void
     private let onInterrupt: () -> Void
-    private var held = false
+    private var isPhysicallyDown = false
     private var monitors: [Any] = []
 
     init(onPress: @escaping () -> Void, onRelease: @escaping () -> Void, onInterrupt: @escaping () -> Void) {
@@ -22,8 +22,8 @@ final class HotKey {
             NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
                 MainActor.assumeIsolated { self?.flagsChanged(event) }
             },
-            NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] _ in
-                MainActor.assumeIsolated { self?.keyDown() }
+            NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.keyDown(event) }
             },
         ].compactMap { $0 }
     }
@@ -31,15 +31,15 @@ final class HotKey {
     private func flagsChanged(_ event: NSEvent) {
         guard event.keyCode == kVK_RightCommand else { return }
         let down = event.modifierFlags.rawValue & Self.rightCommandMask != 0
-        guard down != held else { return }
-        held = down
+        guard down != isPhysicallyDown else { return }
+        isPhysicallyDown = down
         down ? onPress() : onRelease()
     }
 
-    /// Another key while right ⌘ is held is a shortcut (⌘C, ⌘Tab…), not dictation.
-    private func keyDown() {
-        guard held else { return }
-        held = false
+    /// Another key while right ⌘ is held is a shortcut (⌘C, ⌘Tab…), not dictation. The app's own ⌘V doesn't count.
+    private func keyDown(_ event: NSEvent) {
+        guard isPhysicallyDown, event.cgEvent?.getIntegerValueField(.eventSourceUserData) != Paster.eventTag
+        else { return }
         onInterrupt()
     }
 }

@@ -25,8 +25,10 @@ let package = Package(
                 .product(name: "MLXAudioCore", package: "mlx-audio-swift"),
             ]
         ),
-        .executableTarget(name: "MasryDictate", dependencies: ["MasryEngine"]),
+        .target(name: "MasryKit"),
+        .executableTarget(name: "MasryDictate", dependencies: ["MasryEngine", "MasryKit"]),
         .executableTarget(name: "TranslatorEval", dependencies: ["MasryEngine"]),
+        .testTarget(name: "MasryKitTests", dependencies: ["MasryKit"]),
     ],
     swiftLanguageModes: [.v5]
 )
