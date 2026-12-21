@@ -384,9 +384,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         if case .ready = models { settings.state.canSwitch = flow.isIdle } else { settings.state.canSwitch = false }
         if pillTimer == nil {
-            pillTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updatePill() }
             }
+            RunLoop.main.add(timer, forMode: .common)
+            pillTimer = timer
         }
         updatePill()
     }

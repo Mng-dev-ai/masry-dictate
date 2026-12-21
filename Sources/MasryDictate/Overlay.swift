@@ -11,7 +11,7 @@ final class Overlay {
     private let meter = LevelMeter()
     private let spinner = NSProgressIndicator()
     private let stack: NSStackView
-    private var visibleFrame = NSScreen.main!.visibleFrame
+    private var visibleFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
     private var shown: PillContent?
 
     init() {
@@ -58,7 +58,11 @@ final class Overlay {
     /// Moves the pill to the screen holding the pointer. Called at key-down only.
     func moveToPointerScreen() {
         let mouse = NSEvent.mouseLocation
-        visibleFrame = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!).visibleFrame
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
+            ?? NSScreen.screens.first
+        {
+            visibleFrame = screen.visibleFrame
+        }
         shown = nil
     }
 
