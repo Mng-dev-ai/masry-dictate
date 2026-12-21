@@ -24,6 +24,8 @@ public enum ModelStatus: Equatable, Sendable {
 /// The menu's status line and the menu-bar icon.
 public enum Status: Equatable, Sendable {
     case loadFailed
+    case accessibilityNeeded
+    case microphoneNeeded
     case speechModelNeeded
     case downloading(fraction: Double)
     case loading
@@ -32,10 +34,13 @@ public enum Status: Equatable, Sendable {
     case working(text: String)
     case ready
 
-    /// The first that applies: model problems, then the recording, then pending dictation, else ready.
-    public init(models: ModelStatus, recording: Bool, working: PillContent?) {
+    /// The first that applies: a failed load, missing permissions, the other model states, then the recording, then
+    /// pending dictation, else ready.
+    public init(models: ModelStatus, permissions: Permissions, recording: Bool, working: PillContent?) {
         self = switch models {
         case .failed: .loadFailed
+        case _ where !permissions.accessibility: .accessibilityNeeded
+        case _ where permissions.microphone != .authorized: .microphoneNeeded
         case .needsDownload: .speechModelNeeded
         case .downloading(let fraction): .downloading(fraction: fraction)
         case .loading: .loading
@@ -47,6 +52,8 @@ public enum Status: Equatable, Sendable {
     public var text: String {
         switch self {
         case .loadFailed: "Models failed to load"
+        case .accessibilityNeeded: "Accessibility access needed"
+        case .microphoneNeeded: "Microphone access needed"
         case .speechModelNeeded: "Speech model needed"
         case .downloading(let fraction): "Downloading speech model… \(Int(fraction * 100))%"
         case .loading: "Loading models…"
@@ -59,6 +66,7 @@ public enum Status: Equatable, Sendable {
     public var symbol: String {
         switch self {
         case .loadFailed: "exclamationmark.triangle"
+        case .accessibilityNeeded, .microphoneNeeded: "mic.slash"
         case .speechModelNeeded, .downloading: "arrow.down.circle"
         case .loading: "hourglass"
         case .listening: "mic.fill"
@@ -67,11 +75,12 @@ public enum Status: Equatable, Sendable {
         }
     }
 
-    /// Whether clicking the status line opens Settings.
-    public var opensSettings: Bool {
+    /// The Settings page clicking the status line opens.
+    public var opens: SettingsPage? {
         switch self {
-        case .loadFailed, .speechModelNeeded, .downloading: true
-        case .loading, .listening, .working, .ready: false
+        case .loadFailed, .speechModelNeeded, .downloading: .models
+        case .accessibilityNeeded, .microphoneNeeded: .permissions
+        case .loading, .listening, .working, .ready: nil
         }
     }
 }
@@ -84,12 +93,12 @@ public enum MenuEntry: Equatable, Sendable {
 public struct MenuItem: Equatable, Sendable {
     public enum Action: Equatable, Sendable {
         case openSettings
+        case open(SettingsPage)
         /// Nil means Egyptian Arabic.
         case selectTarget(String?)
         case copyRecent(String)
         case clearHistory
         case copyError(String)
-        case toggleOpenAtLogin
         case quit
     }
 
@@ -127,11 +136,10 @@ public struct MenuState: Sendable {
     /// Newest first.
     public var recent: [String]
     public var lastError: String?
-    public var openAtLogin: Bool
 
     public init(
         status: Status, keyLabel: String, storedTarget: String?, translatorInUse: Bool, languages: [String],
-        recent: [String], lastError: String?, openAtLogin: Bool
+        recent: [String], lastError: String?
     ) {
         self.status = status
         self.keyLabel = keyLabel
@@ -140,12 +148,11 @@ public struct MenuState: Sendable {
         self.languages = languages
         self.recent = recent
         self.lastError = lastError
-        self.openAtLogin = openAtLogin
     }
 
     public var entries: [MenuEntry] {
         var entries: [MenuEntry] = [
-            .item(MenuItem(status.text, action: status.opensSettings ? .openSettings : nil, enabled: status.opensSettings))
+            .item(MenuItem(status.text, action: status.opens.map { .open($0) }, enabled: status.opens != nil))
         ]
         if status == .ready { entries.append(.item(MenuItem("Hold \(keyLabel) and speak", enabled: false))) }
         entries += [.separator, .item(outputItem), .item(MenuItem("Recent", submenu: recentEntries))]
@@ -156,7 +163,6 @@ public struct MenuState: Sendable {
         }
         entries += [
             .separator,
-            .item(MenuItem("Open at Login", action: .toggleOpenAtLogin, checked: openAtLogin)),
             .item(MenuItem("Settings…", action: .openSettings, keyEquivalent: ",")),
             .item(MenuItem("Quit Masry Dictate", action: .quit, keyEquivalent: "q")),
         ]
@@ -175,7 +181,7 @@ public struct MenuState: Sendable {
             ))
         }
         if !translatorInUse {
-            languageEntries += [.separator, .item(MenuItem("Set Up Translation…", action: .openSettings))]
+            languageEntries += [.separator, .item(MenuItem("Set Up Translation…", action: .open(.models)))]
         }
         return MenuItem("Output: \(effective ?? "Egyptian Arabic")", submenu: languageEntries)
     }

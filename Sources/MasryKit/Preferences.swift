@@ -8,6 +8,7 @@ public final class Preferences {
     private static let speechKey = "speech"
     private static let translatorKey = "translator"
     private static let targetKey = "target"
+    private static let launchedBeforeKey = "launchedBefore"
 
     /// The languages a translator can produce.
     public let languages: [String]
@@ -32,6 +33,15 @@ public final class Preferences {
             defaults.set(existing ? firstDownloadedTranslator ?? Self.none : Self.none, forKey: Self.translatorKey)
         }
         defaults.set(2, forKey: Self.versionKey)
+    }
+
+    /// Neither launched before nor upgraded from a version that had chosen a speech model.
+    public var isFirstLaunch: Bool {
+        !defaults.bool(forKey: Self.launchedBeforeKey) && speech == nil
+    }
+
+    public func markLaunched() {
+        defaults.set(true, forKey: Self.launchedBeforeKey)
     }
 
     /// Repo id of the chosen speech model.

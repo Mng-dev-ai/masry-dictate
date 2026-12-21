@@ -8,14 +8,14 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 
 1. Download `Masry.Dictate.dmg` from the [latest release](https://github.com/Mng-dev-ai/masry-dictate/releases/latest),
    open it and drag **Masry Dictate** to **Applications**. The app is signed and notarized by Apple.
-2. Open it. The Settings window opens and downloads the speech model, Cohere Transcribe 2 Nano (0.5 GB), once, with progress. If the download
-   stops, click **Download** and it resumes where it left off. Closing the window is fine: **Settings…** (⌘,) in the
-   menu-bar menu reopens it.
+2. Open it. The first time, Settings opens on **Models**: click **Download** next to Cohere Transcribe 2 Nano
+   (0.5 GB). If the download stops, click **Retry** and it resumes where it left off. Closing the window is fine:
+   **Settings…** (⌘,) in the menu-bar menu reopens it.
 3. Optionally, download and select a translation model in Settings (see below). Without one, dictation types the Egyptian
    Arabic transcript.
-4. Allow the **microphone** when macOS asks.
-5. Turn on **Accessibility** so it can type into other apps: System Settings → Privacy & Security → Accessibility →
-   enable Masry Dictate. Without it, results go to the clipboard and the app tells you so.
+4. On the **Permissions** page of Settings, allow the **microphone** and turn on **Accessibility**, which lets the
+   app notice the dictation key and type into other apps. Without Accessibility, results go to the clipboard and the
+   app tells you so.
 
 ### Requirements
 
@@ -35,7 +35,8 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 - **Output** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
   "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model
   selected in Settings; a downloaded model is only used once you select it, and "Arabic only" turns translation off.
-- **Settings…** (⌘,): download, pick or delete the speech model (Cohere Transcribe 2 Nano by default, Cohere
+- **Settings…** (⌘,): **General** sets the output language and opening at login; **Permissions** shows and grants
+  the two permissions; **Models** downloads, picks or deletes the speech model (Cohere Transcribe 2 Nano by default, Cohere
   Transcribe 2, or Cohere Transcribe Arabic) and a translation model. Each translation model shows how much memory it needs and whether it suits
   this Mac:
 
@@ -47,7 +48,6 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 
 - **Recent:** the last 10 results; click one to copy it. They are stored only on this Mac; **Clear History** removes
   them.
-- **Open at Login:** start the app automatically.
 
 ## How it works
 

@@ -18,6 +18,16 @@ final class HotKey {
         self.onPress = onPress
         self.onRelease = onRelease
         self.onInterrupt = onInterrupt
+        install()
+    }
+
+    /// Removes and re-adds the monitors, which only receive events if Accessibility was allowed when they were added.
+    func reinstall() {
+        monitors.forEach(NSEvent.removeMonitor)
+        install()
+    }
+
+    private func install() {
         monitors = [
             NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
                 MainActor.assumeIsolated { self?.flagsChanged(event) }

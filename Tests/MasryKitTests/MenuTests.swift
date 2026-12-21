@@ -5,8 +5,10 @@ private let languages = ["English", "French", "German", "Spanish", "Italian", "P
 
 private let ready = MenuState(
     status: .ready, keyLabel: "right ⌘", storedTarget: "English", translatorInUse: true, languages: languages,
-    recent: ["أهلا", String(repeating: "a", count: 61)], lastError: nil, openAtLogin: false
+    recent: ["أهلا", String(repeating: "a", count: 61)], lastError: nil
 )
+
+private let allowed = Permissions(microphone: .authorized, accessibility: true, accessibilityGrantedThisSession: false)
 
 private let recent = """
     Recent ▸
@@ -19,7 +21,6 @@ private let recent = """
 
 private let footer = """
     ---
-    Open at Login
     Settings… ⌘,
     Quit Masry Dictate ⌘Q
 
@@ -93,7 +94,9 @@ struct MenuTests {
 
     @Test func downloadingTheFirstSpeechModel() {
         var state = ready
-        state.status = Status(models: .downloading(fraction: 0.42), recording: false, working: nil)
+        state.status = Status(
+            models: .downloading(fraction: 0.42), permissions: allowed, recording: false, working: nil
+        )
         state.translatorInUse = false
         state.recent = []
         #expect(state.entries.dump() == """
@@ -109,18 +112,38 @@ struct MenuTests {
 
     @Test func modelsFailedToLoad() {
         var state = ready
-        state.status = Status(models: .failed, recording: false, working: nil)
+        state.status = Status(models: .failed, permissions: allowed, recording: false, working: nil)
         #expect(state.entries.dump() == "Models failed to load\n" + translatedOutput + recent + footer)
         #expect(state.status.symbol == "exclamationmark.triangle")
     }
 
     @Test func statusPrecedence() {
         let working = PillContent.working(target: "English")
-        #expect(Status(models: .failed, recording: true, working: working) == .loadFailed)
-        #expect(Status(models: .needsDownload, recording: false, working: nil) == .speechModelNeeded)
-        #expect(Status(models: .loading, recording: false, working: working) == .loading)
-        #expect(Status(models: .ready, recording: true, working: working) == .listening)
-        #expect(Status(models: .ready, recording: false, working: working).text == "Preparing English text…")
-        #expect(Status(models: .ready, recording: false, working: nil) == .ready)
+        let noAccessibility = Permissions(
+            microphone: .denied, accessibility: false, accessibilityGrantedThisSession: false
+        )
+        let noMicrophone = Permissions(
+            microphone: .notDetermined, accessibility: true, accessibilityGrantedThisSession: false
+        )
+        #expect(Status(models: .failed, permissions: noAccessibility, recording: true, working: working) == .loadFailed)
+        #expect(Status(models: .needsDownload, permissions: noAccessibility, recording: false, working: nil)
+            == .accessibilityNeeded)
+        #expect(Status(models: .ready, permissions: noMicrophone, recording: true, working: nil) == .microphoneNeeded)
+        #expect(Status(models: .needsDownload, permissions: allowed, recording: false, working: nil)
+            == .speechModelNeeded)
+        #expect(Status(models: .loading, permissions: allowed, recording: false, working: working) == .loading)
+        #expect(Status(models: .ready, permissions: allowed, recording: true, working: working) == .listening)
+        #expect(Status(models: .ready, permissions: allowed, recording: false, working: working).text
+            == "Preparing English text…")
+        #expect(Status(models: .ready, permissions: allowed, recording: false, working: nil) == .ready)
+    }
+
+    @Test func permissionStatusOpensPermissions() {
+        var state = ready
+        state.status = .microphoneNeeded
+        #expect(state.entries.first == .item(MenuItem(
+            "Microphone access needed", action: .open(.permissions)
+        )))
+        #expect(state.status.symbol == "mic.slash")
     }
 }

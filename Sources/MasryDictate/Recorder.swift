@@ -8,11 +8,7 @@ final class Recorder: AudioRecorder {
     private var url: URL?
 
     var access: MicrophoneAccess {
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized: .authorized
-        case .notDetermined: .notDetermined
-        default: .denied
-        }
+        MicrophoneAccess(AVCaptureDevice.authorizationStatus(for: .audio))
     }
 
     func requestAccess() {

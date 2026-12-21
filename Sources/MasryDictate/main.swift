@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import MasryEngine
 import MasryKit
 import ServiceManagement
@@ -42,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     )
     private var modelDownload: Task<Void, Never>?
     private var pillTimer: Timer?
+    private var permissionTimer: Timer?
     private var hotKey: HotKey?
 
     private var history: [String] {
@@ -60,7 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var status: Status {
-        Status(models: modelStatus, recording: flow.isRecording, working: flow.working)
+        Status(
+            models: modelStatus, permissions: settings.state.permissions, recording: flow.isRecording,
+            working: flow.working
+        )
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -73,28 +76,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         state.onDownload = { [weak self] in self?.download($0) }
         state.onCancelDownload = { [weak self] in self?.modelDownload?.cancel() }
         state.onDelete = { [weak self] in self?.delete($0) }
+        state.onRetry = { [weak self] in self?.retry($0) }
+        state.onSelectTarget = { [weak self] in self?.selectTarget($0) }
+        state.onSetOpenAtLogin = { [weak self] in self?.setOpenAtLogin($0) }
+        state.onAllowMicrophone = recorder.requestAccess
+        state.onOpenMicrophoneSettings = { Self.openPrivacyPane("Privacy_Microphone") }
+        state.onOpenAccessibilitySettings = Self.openAccessibilitySettings
         flow.dictate = { [weak self] audio, target in
             guard case .ready(let dictation) = self?.models else { throw AppError("Models are not loaded") }
             return try await dictation.dictate(audio, target: target)
         }
         flow.onDeliver = { [weak self] in self?.remember($0) }
         flow.onChange = { [weak self] in self?.refreshStatus() }
-        Task { await prepareModels() }
         hotKey = HotKey(onPress: { [weak self] in self?.press() },
                         onRelease: { [weak self] in self?.release() },
                         onInterrupt: { [weak self] in self?.flow.interrupt() })
-        AVCaptureDevice.requestAccess(for: .audio) { _ in }
-        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        state.permissions = Permissions(
+            microphone: recorder.access, accessibility: AXIsProcessTrusted(), accessibilityGrantedThisSession: false
+        )
+        if preferences.isFirstLaunch {
+            showSettings(.models)
+            preferences.markLaunched()
+        }
+        Task { await prepareModels() }
         refreshStatus()
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        refreshPermissions()
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        refreshPermissions()
         menu.removeAllItems()
         let state = MenuState(
             status: status, keyLabel: HotKey.label, storedTarget: preferences.target,
             translatorInUse: settings.state.translatorInUse != nil, languages: preferences.languages,
-            recent: history, lastError: flow.lastError, openAtLogin: SMAppService.mainApp.status == .enabled
+            recent: history, lastError: flow.lastError
         )
         add(state.entries, to: menu)
     }
@@ -126,9 +144,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func menuAction(_ sender: NSMenuItem) {
         switch sender.representedObject as! MenuItem.Action {
         case .openSettings:
-            settings.show()
+            showSettings(settings.state.page)
+        case .open(let page):
+            showSettings(page)
         case .selectTarget(let target):
-            preferences.select(target: target, translatorInUse: settings.state.translatorInUse != nil)
+            selectTarget(target)
         case .copyRecent(let text):
             copy(text)
             flow.show(.copied)
@@ -137,8 +157,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             history = []
         case .copyError(let text):
             copy(text)
-        case .toggleOpenAtLogin:
-            toggleOpenAtLogin()
         case .quit:
             NSApp.terminate(nil)
         }
@@ -149,20 +167,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    private func toggleOpenAtLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-        } catch {
-            show(error: error)
-        }
-    }
-
     private func remember(_ text: String) {
         history = Array(([text] + history).prefix(historyLimit))
+    }
+
+    private func showSettings(_ page: SettingsPage) {
+        settings.state.openAtLogin = SMAppService.mainApp.status == .enabled
+        settings.show(page: page)
+        refreshPermissions()
+        guard permissionTimer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkPermissionsWhileVisible() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        permissionTimer = timer
+    }
+
+    /// Re-checks the permissions every second while Settings is visible and one is missing.
+    private func checkPermissionsWhileVisible() {
+        refreshPermissions()
+        guard !settings.isVisible || !settings.state.permissions.missing else { return }
+        permissionTimer?.invalidate()
+        permissionTimer = nil
+    }
+
+    /// Reads both permissions; once Accessibility becomes allowed, re-adds the hotkey monitors so it works without a
+    /// relaunch.
+    private func refreshPermissions() {
+        let previous = settings.state.permissions
+        let accessibility = AXIsProcessTrusted()
+        let granted = accessibility && !previous.accessibility
+        if granted { hotKey?.reinstall() }
+        settings.state.permissions = Permissions(
+            microphone: recorder.access, accessibility: accessibility,
+            accessibilityGrantedThisSession: previous.accessibilityGrantedThisSession || granted
+        )
+        refreshStatus()
+    }
+
+    /// Asks macOS to add the app to the Accessibility list, then opens that list.
+    private static func openAccessibilitySettings() {
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        openPrivacyPane("Privacy_Accessibility")
+    }
+
+    private static func openPrivacyPane(_ anchor: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!)
+    }
+
+    private func setOpenAtLogin(_ on: Bool) {
+        do {
+            if on {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            settings.state.loginError = nil
+        } catch {
+            settings.state.loginError = error.localizedDescription
+        }
+        settings.state.openAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    private func selectTarget(_ target: String?) {
+        preferences.select(target: target, translatorInUse: settings.state.translatorInUse != nil)
+        settings.state.storedTarget = preferences.target
     }
 
     private func prepareModels() async {
@@ -173,13 +243,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         preferences.migrate(
             firstDownloadedTranslator: TranslatorModel.catalog.map(\.repo).first { settings.state.downloaded[$0] != nil }
         )
+        settings.state.storedTarget = preferences.target
         let speech = SpeechModel.catalog.map(\.repo).filter { settings.state.downloaded[$0] != nil }
         if let repo = speech.first(where: { $0 == preferences.speech }) ?? speech.first {
             await loadModels(speech: repo, at: settings.state.downloaded[repo]!)
         } else {
             models = .needsDownload
-            settings.show()
-            download(SpeechModel.catalog[0].repo)
+            refreshStatus()
         }
     }
 
@@ -187,27 +257,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SpeechModel.catalog.contains { $0.repo == repo }
     }
 
-    /// Loads the speech model, then the stored translator if it is downloaded.
+    /// Loads the speech model, then the stored translator if it is downloaded. A failure is shown on the model's row.
     private func loadModels(speech repo: String, at folder: URL) async {
         models = .loading
+        settings.state.rowErrors[repo] = nil
+        settings.state.switching = repo
         refreshStatus()
         do {
             let dictation = try await Dictation(speech: folder)
             settings.state.speechInUse = repo
             preferences.speech = repo
+            settings.state.switching = nil
             if let translator = preferences.translatorToLoad(downloaded: Set(settings.state.downloaded.keys)) {
                 await use(translator, at: settings.state.downloaded[translator]!, in: dictation)
             }
             models = .ready(dictation)
         } catch {
+            settings.state.rowErrors[repo] = .load(error.localizedDescription)
             models = .failed
         }
+        settings.state.switching = nil
         refreshStatus()
     }
 
-    /// Loads the model as the speech model or translator and stores the choice; on failure shows the error and keeps
-    /// the previous one.
+    /// Loads the model as the speech model or translator and stores the choice; on failure the previous one stays and
+    /// the error is shown on the model's row.
     private func use(_ repo: String, at folder: URL, in dictation: Dictation) async {
+        settings.state.rowErrors[repo] = nil
+        settings.state.switching = repo
         do {
             if isSpeech(repo) {
                 try await dictation.replaceSpeech(with: folder)
@@ -219,8 +296,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 preferences.translator = repo
             }
         } catch {
-            show(error: error)
+            settings.state.rowErrors[repo] = .load(error.localizedDescription)
         }
+        settings.state.switching = nil
     }
 
     /// Unloads the translator and stores the choice of none.
@@ -244,16 +322,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func selectArabicOnly() {
         guard flow.isIdle, case .ready(let dictation) = models else { return }
+        settings.state.rowErrors[SettingsState.arabicOnlyRow] = nil
         Task {
             do {
                 try await dropTranslator(in: dictation)
             } catch {
-                show(error: error)
+                settings.state.rowErrors[SettingsState.arabicOnlyRow] = .load(error.localizedDescription)
             }
         }
     }
 
-    /// Downloads the model; the first speech model is then loaded, anything else waits to be selected.
+    private func retry(_ repo: String) {
+        switch settings.state.rowErrors[repo] {
+        case .download: download(repo)
+        case .load:
+            if case .failed = models {
+                Task { await loadModels(speech: repo, at: settings.state.downloaded[repo]!) }
+            } else {
+                select(repo)
+            }
+        case .delete, nil: break
+        }
+    }
+
+    /// Downloads the model; the first speech model is then loaded, anything else waits to be selected. A failure is
+    /// shown on the model's row.
     private func download(_ repo: String) {
         let firstSpeech = switch models {
         case .needsDownload, .failed: isSpeech(repo)
@@ -263,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             models = .downloading
             refreshStatus()
         }
+        settings.state.rowErrors[repo] = nil
         settings.state.download = .init(repo: repo, fraction: 0)
         modelDownload = Task {
             var folder: URL?
@@ -272,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             } catch is CancellationError {
             } catch {
-                show(error: error)
+                settings.state.rowErrors[repo] = .download(error.localizedDescription)
             }
             settings.state.download = nil
             modelDownload = nil
@@ -287,6 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func delete(_ repo: String) {
+        settings.state.rowErrors[repo] = nil
         Task {
             do {
                 if settings.state.translatorInUse == repo, case .ready(let dictation) = models {
@@ -296,13 +391,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 settings.state.downloaded[repo] = nil
                 settings.state.freeDiskGB = SettingsState.measureFreeDiskGB()
             } catch {
-                show(error: error)
+                settings.state.rowErrors[repo] = .delete(error.localizedDescription)
             }
         }
     }
 
     private func press() {
         overlay.moveToPointerScreen()
+        refreshPermissions()
         flow.press(notReady: modelStatus.notice)
     }
 
@@ -328,6 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refreshStatus() {
         let status = status
         statusItem.button?.image = NSImage(systemSymbolName: status.symbol, accessibilityDescription: status.text)
+        settings.state.models = modelStatus
         if case .ready = models { settings.state.canSwitch = flow.isIdle } else { settings.state.canSwitch = false }
         if pillTimer == nil {
             let timer = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
@@ -337,13 +434,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             pillTimer = timer
         }
         updatePill()
-    }
-
-    private func show(error: Error) {
-        let alert = NSAlert()
-        alert.messageText = "Masry Dictate"
-        alert.informativeText = error.localizedDescription
-        alert.runModal()
     }
 }
 

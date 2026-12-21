@@ -87,4 +87,13 @@ final class PreferencesTests {
         preferences().select(target: nil, translatorInUse: false)
         #expect(preferences().target == nil)
     }
+
+    @Test func firstLaunchIsDetectedOnce() {
+        #expect(preferences().isFirstLaunch)
+        preferences().markLaunched()
+        #expect(!preferences().isFirstLaunch)
+        defaults.removeObject(forKey: "launchedBefore")
+        defaults.set(nano, forKey: "speech")
+        #expect(!preferences().isFirstLaunch)
+    }
 }
