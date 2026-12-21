@@ -249,11 +249,10 @@ struct DictationFlowTests {
         await dictateOnce(flow, system)
         flow.press(notReady: nil)
         await system.finishDictation(.success("first"))
-        await system.finishDictation(.success("second"))
         system.now += 0.5
         system.nextStop = .audio(audioFile())
         flow.interrupt()
-        await settle()
+        await system.finishDictation(.success("second"))
         #expect(delivered.isEmpty)
         #expect(!system.log.contains("post ⌘V"))
 
