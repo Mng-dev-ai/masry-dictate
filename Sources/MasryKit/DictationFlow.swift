@@ -235,8 +235,13 @@ public final class DictationFlow {
                     show(.appChanged)
                 } else {
                     pasting = true
+                    let saved = clipboard.contents
+                    copy(text)
+                    let owned = clipboard.changeCount
+                    poster.postPaste()
                     Task {
-                        await paste(text)
+                        await clock.sleep(seconds: 0.5)
+                        if clipboard.changeCount == owned, !saved.isEmpty { clipboard.contents = saved }
                         pasting = false
                         deliver()
                     }
@@ -249,15 +254,5 @@ public final class DictationFlow {
 
     private func copy(_ text: String) {
         clipboard.contents = [[(.string, Data(text.utf8))]]
-    }
-
-    /// Pastes with ⌘V, then restores the clipboard saved just before unless something else was copied meanwhile.
-    private func paste(_ text: String) async {
-        let saved = clipboard.contents
-        copy(text)
-        let owned = clipboard.changeCount
-        poster.postPaste()
-        await clock.sleep(seconds: 0.5)
-        if clipboard.changeCount == owned, !saved.isEmpty { clipboard.contents = saved }
     }
 }

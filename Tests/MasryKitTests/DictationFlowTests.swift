@@ -263,6 +263,17 @@ struct DictationFlowTests {
         #expect(delivered == ["first", "second"])
     }
 
+    @Test func pasteStartsInTheSameTurnAsTheDeliveryChecks() async {
+        let (flow, system) = makeFlow()
+        await dictateOnce(flow, system)
+        flow.press(notReady: nil)
+        await system.finishDictation(.success("hello"))
+        system.nextStop = .tooShort
+        flow.release(target: nil)
+        #expect(system.clipboardText == "hello")
+        #expect(system.log.contains("post ⌘V"))
+    }
+
     @Test func pastesRunInSequenceAndRestoreTheClipboard() async {
         let (flow, system) = makeFlow()
         await dictateOnce(flow, system)
