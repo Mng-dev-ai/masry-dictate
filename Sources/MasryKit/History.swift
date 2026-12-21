@@ -92,14 +92,27 @@ public struct HistorySnapshot: Equatable, Sendable {
 /// The history file, one JSON entry per line. Load, append and clear run on one serial queue in the order they are
 /// issued, each doing its file work in a single queue turn; `onChange` gets the result of each on that queue.
 public final class HistoryStore: @unchecked Sendable {
+    public typealias WriteLine = @Sendable (FileHandle, Data) throws -> Void
+
     private let file: URL
+    private let writeLine: WriteLine
     private let onChange: @Sendable (HistorySnapshot) -> Void
     private let queue = DispatchQueue(label: "Masry Dictate history")
     private var snapshot = HistorySnapshot()
 
-    public init(file: URL, onChange: @escaping @Sendable (HistorySnapshot) -> Void) {
+    /// `writeLine` writes one line at the end of the open file.
+    public init(
+        file: URL, writeLine: @escaping WriteLine = { try $0.write(contentsOf: $1) },
+        onChange: @escaping @Sendable (HistorySnapshot) -> Void
+    ) {
         self.file = file
+        self.writeLine = writeLine
         self.onChange = onChange
+    }
+
+    /// Waits until every operation issued so far has finished.
+    public func drain() {
+        queue.sync {}
     }
 
     /// Reads the file, first cutting an unfinished last line back to the last newline, and skips lines that don't
@@ -109,11 +122,12 @@ public final class HistoryStore: @unchecked Sendable {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             var loaded: [HistoryEntry] = []
-            if let handle = try? FileHandle(forUpdating: file) {
-                let data = (try? handle.readToEnd()) ?? Data()
+            if let data = try? Data(contentsOf: file) {
                 let end = data.lastIndex(of: UInt8(ascii: "\n")).map { $0 + 1 } ?? data.startIndex
-                if end != data.endIndex { try? handle.truncate(atOffset: UInt64(end - data.startIndex)) }
-                try? handle.close()
+                if end != data.endIndex, let handle = try? FileHandle(forWritingTo: file) {
+                    try? handle.truncate(atOffset: UInt64(end - data.startIndex))
+                    try? handle.close()
+                }
                 loaded = data[..<end].split(separator: UInt8(ascii: "\n")).compactMap {
                     try? decoder.decode(HistoryEntry.self, from: $0)
                 }
@@ -137,16 +151,19 @@ public final class HistoryStore: @unchecked Sendable {
         }
     }
 
-    /// Deletes the file and the entries added before this call; on failure both stay.
+    /// Deletes the file and the entries added before this call; on failure both stay. A missing file is already
+    /// cleared.
     public func clear() {
         queue.async { [self] in
             do {
-                if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
-                snapshot.entries = []
-                snapshot.clearError = nil
+                try FileManager.default.removeItem(at: file)
+            } catch CocoaError.fileNoSuchFile {
             } catch {
                 snapshot.clearError = error.localizedDescription
+                return onChange(snapshot)
             }
+            snapshot.entries = []
+            snapshot.clearError = nil
             onChange(snapshot)
         }
     }
@@ -161,8 +178,13 @@ public final class HistoryStore: @unchecked Sendable {
         }
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
-        try handle.seekToEnd()
-        try handle.write(contentsOf: line)
+        let end = try handle.seekToEnd()
+        do {
+            try writeLine(handle, line)
+        } catch {
+            try? handle.truncate(atOffset: end)
+            throw error
+        }
     }
 }
 
@@ -178,10 +200,10 @@ public struct HistorySection: Equatable, Sendable {
     }
 
     /// The entries (oldest first) matching `query`, or all when it is empty, grouped by day relative to `now`,
-    /// newest first.
+    /// newest first. Throws `CancellationError` once the current task is cancelled.
     public static func group(
         _ entries: [HistoryEntry], matching query: String, now: Date, calendar: Calendar
-    ) -> [HistorySection] {
+    ) throws -> [HistorySection] {
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.locale = calendar.locale
@@ -192,7 +214,9 @@ public struct HistorySection: Equatable, Sendable {
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today)!
         var sections: [HistorySection] = []
         var sectionDay: Date?
-        for entry in entries.reversed() where query.isEmpty || entry.matches(query) {
+        for (index, entry) in entries.reversed().enumerated() {
+            if index % 1_000 == 0 { try Task.checkCancellation() }
+            guard query.isEmpty || entry.matches(query) else { continue }
             let day = calendar.startOfDay(for: entry.date)
             if day != sectionDay {
                 sectionDay = day

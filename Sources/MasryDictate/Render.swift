@@ -283,7 +283,7 @@ enum Render {
             state.memoryGB = 16
             state.freeDiskGB = 120
             configure(state)
-            state.historySections = HistorySection.group(
+            state.historySections = try HistorySection.group(
                 state.history, matching: state.historyQuery, now: .now, calendar: .current
             )
             let window = NSWindow(

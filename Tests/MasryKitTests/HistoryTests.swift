@@ -20,9 +20,12 @@ final class HistoryTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private func store(at file: URL? = nil) -> (HistoryStore, AsyncStream<HistorySnapshot>.Iterator) {
+    private func store(
+        at file: URL? = nil, writeLine: @escaping HistoryStore.WriteLine = { try $0.write(contentsOf: $1) }
+    ) -> (HistoryStore, AsyncStream<HistorySnapshot>.Iterator) {
         let (changes, continuation) = AsyncStream<HistorySnapshot>.makeStream()
-        return (HistoryStore(file: file ?? self.file) { continuation.yield($0) }, changes.makeAsyncIterator())
+        let history = HistoryStore(file: file ?? self.file, writeLine: writeLine) { continuation.yield($0) }
+        return (history, changes.makeAsyncIterator())
     }
 
     private func lines() throws -> [String] {
@@ -132,20 +135,69 @@ final class HistoryTests {
         #expect(saved.saveError == nil && saved.entries == [arabic, english])
     }
 
+    @Test func partialWriteIsCutBeforeTheNextAppend() async {
+        let diskFull = DiskFullOnce()
+        var (history, changes) = store { handle, line in
+            if diskFull.pending {
+                diskFull.pending = false
+                try handle.write(contentsOf: line.prefix(20))
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try handle.write(contentsOf: line)
+        }
+        history.load()
+        history.append(arabic)
+        history.append(english)
+        for _ in 0..<3 { _ = await changes.next() }
+        var (reloaded, reloadedChanges) = store()
+        reloaded.load()
+        #expect(await reloadedChanges.next()?.entries == [english])
+    }
+
     @Test func failedClearKeepsTheEntriesAndTheReason() async throws {
         var (history, changes) = store()
         history.load()
         history.append(arabic)
         for _ in 0..<2 { _ = await changes.next() }
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
-        history.clear()
-        let failed = await changes.next()!
-        #expect(failed.clearError != nil && failed.entries == [arabic])
+        for unwritable in [0o500, 0o600] {
+            try FileManager.default.setAttributes([.posixPermissions: unwritable], ofItemAtPath: folder.path)
+            history.clear()
+            let failed = await changes.next()!
+            #expect(failed.clearError != nil && failed.entries == [arabic])
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         #expect(FileManager.default.fileExists(atPath: file.path))
     }
 
-    @Test func groupsByDayAndSearchesIgnoringCaseAndDiacritics() {
+    @Test func clearWithoutAFileSucceeds() async {
+        var (history, changes) = store()
+        history.load()
+        history.clear()
+        _ = await changes.next()
+        let cleared = await changes.next()!
+        #expect(cleared.clearError == nil && cleared.entries.isEmpty)
+    }
+
+    @Test func readOnlyFileLoads() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try (arabic.line + english.line).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
+        var (history, changes) = store()
+        history.load()
+        #expect(await changes.next()?.entries == [arabic, english])
+    }
+
+    @Test func groupingStopsOnceCancelled() async {
+        let task = Task.detached {
+            while !Task.isCancelled { await Task.yield() }
+            return try HistorySection.group([arabic], matching: "", now: .now, calendar: .current)
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func groupsByDayAndSearchesIgnoringCaseAndDiacritics() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         calendar.locale = Locale(identifier: "en_US")
@@ -155,18 +207,18 @@ final class HistoryTests {
         let midnight = entry("Good morning", transcript: "صباح الخير", at: "2026-12-21T00:10:00Z")
         let today = entry("See you", transcript: "أشوفك", at: "2026-12-21T09:00:00Z")
         let entries = [older, yesterday, midnight, today]
-        #expect(HistorySection.group(entries, matching: "", now: now, calendar: calendar) == [
+        #expect(try HistorySection.group(entries, matching: "", now: now, calendar: calendar) == [
             HistorySection(title: "Today", entries: [today, midnight]),
             HistorySection(title: "Yesterday", entries: [yesterday]),
             HistorySection(title: "Dec 18, 2026", entries: [older]),
         ])
-        #expect(HistorySection.group(entries, matching: "مرحبا", now: now, calendar: calendar) == [
+        #expect(try HistorySection.group(entries, matching: "مرحبا", now: now, calendar: calendar) == [
             HistorySection(title: "Yesterday", entries: [yesterday]),
         ])
-        #expect(HistorySection.group(entries, matching: "GOOD", now: now, calendar: calendar) == [
+        #expect(try HistorySection.group(entries, matching: "GOOD", now: now, calendar: calendar) == [
             HistorySection(title: "Today", entries: [midnight]),
         ])
-        #expect(HistorySection.group(entries, matching: "nothing", now: now, calendar: calendar).isEmpty)
+        #expect(try HistorySection.group(entries, matching: "nothing", now: now, calendar: calendar).isEmpty)
     }
 }
 
@@ -179,4 +231,9 @@ private func entry(_ output: String, transcript: String, at iso: String) -> Hist
         id: UUID(), date: date(iso), output: output, transcript: transcript, language: nil, speech: "nano",
         translator: nil
     )
+}
+
+/// A disk that fills up on the first write only.
+private final class DiskFullOnce: @unchecked Sendable {
+    var pending = true
 }

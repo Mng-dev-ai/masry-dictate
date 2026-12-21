@@ -76,6 +76,10 @@ final class SettingsState: ObservableObject {
     @Published var historyError: String?
     @Published var historyClearError: String?
     private var grouping: Task<Void, Never>?
+    /// The window is on screen; history is only regrouped then.
+    var windowVisible = false {
+        didSet { regroupHistory(after: 0) }
+    }
 
     let chip = SettingsState.chipName()
     var memoryGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
@@ -99,19 +103,23 @@ final class SettingsState: ObservableObject {
         MasryKit.effectiveTarget(stored: storedTarget, translatorInUse: translatorInUse != nil)
     }
 
-    /// Groups the history matching the query off the main thread after `delay` seconds, unless asked again first.
+    /// While the window is visible, groups the history matching the query off the main thread after `delay` seconds,
+    /// unless asked again first, which cancels the scan.
     private func regroupHistory(after delay: Double) {
         grouping?.cancel()
+        guard windowVisible else { return }
         let (entries, query) = (history, historyQuery)
         grouping = Task {
             try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
-            let sections = await Task.detached {
-                HistorySection.group(entries, matching: query, now: .now, calendar: .current)
-            }.value
-            guard !Task.isCancelled else { return }
+            guard let sections = try? await Self.group(entries, matching: query), !Task.isCancelled else { return }
             historySections = sections
         }
+    }
+
+    private nonisolated static func group(_ entries: [HistoryEntry], matching query: String) async throws
+        -> [HistorySection]
+    {
+        try HistorySection.group(entries, matching: query, now: .now, calendar: .current)
     }
 
     static func measureFreeDiskGB() -> Double {
@@ -144,6 +152,7 @@ final class SettingsWindow {
         if !window.isVisible { window.center() }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        if !state.windowVisible { state.windowVisible = true }
     }
 
     private func makeWindow() -> NSWindow {
@@ -153,6 +162,11 @@ final class SettingsWindow {
         window.contentMinSize = NSSize(width: 760, height: 520)
         window.setContentSize(NSSize(width: 820, height: 640))
         window.isReleasedWhenClosed = false
+        _ = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [state] _ in
+            MainActor.assumeIsolated { state.windowVisible = false }
+        }
         self.window = window
         return window
     }

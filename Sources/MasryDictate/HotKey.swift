@@ -27,12 +27,14 @@ final class HotKey {
         set { tracker.key = newValue }
     }
 
-    /// Removes and re-adds the monitors, which only receive events if Accessibility was allowed when they were added.
+    /// Removes and re-adds the monitors; the global ones only receive events if Accessibility was allowed when they were
+    /// added.
     func reinstall() {
         monitors.forEach(NSEvent.removeMonitor)
         install()
     }
 
+    /// Global monitors see events sent to other apps, local ones those sent to this app's own windows.
     private func install() {
         monitors = [
             NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
@@ -40,6 +42,14 @@ final class HotKey {
             },
             NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 MainActor.assumeIsolated { self?.keyDown(event) }
+            },
+            NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+                MainActor.assumeIsolated { self?.flagsChanged(event) }
+                return event
+            },
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.keyDown(event) }
+                return event
             },
         ].compactMap { $0 }
     }

@@ -117,6 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshStatus()
     }
 
+    /// Lets history work already issued, an append or Clear All, finish before the app exits.
+    func applicationWillTerminate(_ notification: Notification) {
+        history.drain()
+    }
+
     func applicationDidBecomeActive(_ notification: Notification) {
         settings.state.openAtLogin = SMAppService.mainApp.status == .enabled
         refreshPermissions()
