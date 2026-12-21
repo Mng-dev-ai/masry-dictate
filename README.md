@@ -11,7 +11,7 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
 2. Open it. The Settings window opens and downloads the speech model, Cohere Transcribe 2 Nano (0.5 GB), once, with progress. If the download
    stops, click **Download** and it resumes where it left off. Closing the window is fine: **Settings…** (⌘,) in the
    menu-bar menu reopens it.
-3. Optionally, download a translation model in Settings (see below). Without one, dictation types the Egyptian
+3. Optionally, download and select a translation model in Settings (see below). Without one, dictation types the Egyptian
    Arabic transcript.
 4. Allow the **microphone** when macOS asks.
 5. Turn on **Accessibility** so it can type into other apps: System Settings → Privacy & Security → Accessibility →
@@ -32,8 +32,9 @@ transcript (or its translation) is typed at the cursor in any app. Everything ru
   result is pasted at the cursor and your clipboard is restored. You can start the next dictation while one is still
   working; results paste in order. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still
   work.
-- **Output Language** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
-  "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model.
+- **Output** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
+  "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model
+  selected in Settings; a downloaded model is only used once you select it, and "Arabic only" turns translation off.
 - **Settings…** (⌘,): download, pick or delete the speech model (Cohere Transcribe 2 Nano by default, Cohere
   Transcribe 2, or Cohere Transcribe Arabic) and a translation model. Each translation model shows how much memory it needs and whether it suits
   this Mac:

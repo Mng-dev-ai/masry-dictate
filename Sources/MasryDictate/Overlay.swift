@@ -80,14 +80,9 @@ final class Overlay {
 
     /// The pill drawn offscreen as PNG, for `--render`.
     func png(_ content: PillContent, level: Float, appearance: NSAppearance) -> Data {
-        panel.appearance = appearance
         meter.level = CGFloat(level)
         configure(content)
-        let view = panel.contentView!
-        view.layoutSubtreeIfNeeded()
-        let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-        appearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: bitmap) }
-        return bitmap.representation(using: .png, properties: [:])!
+        return Render.png(of: panel.contentView!, appearance: appearance)
     }
 
     private func configure(_ content: PillContent) {

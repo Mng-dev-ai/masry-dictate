@@ -111,7 +111,7 @@ public final class DictationFlow {
     private var notice: (notice: Notice, until: Date)?
     private var jobs: [Job] = []
     private var keyIsDown = false
-    private var working = false
+    private var workerRunning = false
     private var pasting = false
 
     public init(
@@ -137,7 +137,12 @@ public final class DictationFlow {
         let now = clock.now
         if let recordingStart, now.timeIntervalSince(recordingStart) >= 0.2 { return .listening }
         if let notice, now < notice.until { return notice.notice.content }
-        return jobs.first { !$0.phase.isFinished }.map { .working(target: $0.target) }
+        return working
+    }
+
+    /// Working on the oldest unfinished job, or nil when there is none.
+    public var working: PillContent? {
+        jobs.first { !$0.phase.isFinished }.map { .working(target: $0.target) }
     }
 
     /// The dictation key went down. `notReady` is the notice for models that can't dictate yet.
@@ -178,8 +183,8 @@ public final class DictationFlow {
             case .tooShort: show(.hint(key: keyLabel))
             case .audio(let audio):
                 jobs.append(Job(audio: audio, target: target, destination: apps.frontmostPID))
-                if !working {
-                    working = true
+                if !workerRunning {
+                    workerRunning = true
                     Task { await work() }
                 }
             case nil: break
@@ -188,7 +193,7 @@ public final class DictationFlow {
         deliver()
     }
 
-    private func show(_ notice: Notice) {
+    public func show(_ notice: Notice) {
         self.notice = (notice, clock.now + notice.duration)
     }
 
@@ -206,7 +211,7 @@ public final class DictationFlow {
             jobs[jobs.firstIndex { $0.id == job.id }!].phase = phase
             deliver()
         }
-        working = false
+        workerRunning = false
     }
 
     /// Delivers finished jobs from the head of the queue while the key is up and no paste is in progress.

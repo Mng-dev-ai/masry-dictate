@@ -42,6 +42,7 @@ public enum Notice: Equatable, Sendable {
     case micDenied
     case copiedNoAccess
     case appChanged
+    case copied
     case loading
     case downloading(fraction: Double)
     case noModel
@@ -57,6 +58,7 @@ public enum Notice: Equatable, Sendable {
         case .micDenied: ("mic.slash", "Microphone not allowed — see Settings")
         case .copiedNoAccess: ("doc.on.clipboard", "Copied — press ⌘V to paste")
         case .appChanged: ("doc.on.clipboard", "App changed — text copied")
+        case .copied: ("doc.on.clipboard", "Copied")
         case .loading: ("hourglass", "Loading models…")
         case .downloading(let fraction): ("arrow.down.circle", "Downloading speech model… \(Int(fraction * 100))%")
         case .noModel: ("arrow.down.circle", "No speech model — see Settings")
@@ -67,6 +69,7 @@ public enum Notice: Equatable, Sendable {
 
     public var duration: TimeInterval {
         switch self {
+        case .copied: 1
         case .hint: 1.5
         case .cancelled: 0.8
         case .noText, .loading, .downloading, .noModel, .loadFailed: 2

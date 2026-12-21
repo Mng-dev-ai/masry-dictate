@@ -17,16 +17,18 @@ final class SettingsState: ObservableObject {
     @Published var download: Download?
     /// False until the speech model is loaded and while a model is loading, when models can't be switched.
     @Published var canSwitch = false
+    @Published var freeDiskGB = 0.0
 
     let chip = SettingsState.chipName()
     var memoryGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
 
     var onSelect: (String) -> Void = { _ in }
+    var onArabicOnly: () -> Void = {}
     var onDownload: (String) -> Void = { _ in }
     var onCancelDownload: () -> Void = {}
     var onDelete: (String) -> Void = { _ in }
 
-    var freeDiskGB: Double {
+    static func measureFreeDiskGB() -> Double {
         let values = try? ModelStore.cacheDirectory.deletingLastPathComponent()
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return Double(values?.volumeAvailableCapacityForImportantUsage ?? 0) / 1_073_741_824
@@ -82,8 +84,9 @@ struct SettingsView: View {
             }
             GroupBox {
                 VStack(spacing: 0) {
+                    arabicOnlyRow.padding(8)
                     ForEach(Array(zip(TranslatorModel.catalog, verdicts)), id: \.0.repo) { model, verdict in
-                        if model != TranslatorModel.catalog.first { Divider() }
+                        Divider()
                         translatorRow(model, verdict: verdict).padding(8)
                     }
                 }
@@ -112,6 +115,24 @@ struct SettingsView: View {
         return row(repo: model.repo, downloadGB: model.downloadGB, inUse: inUse, blocked: false, deletable: !inUse) {
             Text(model.name).fontWeight(.semibold)
             Text("\(model.summary) · \(gb(model.downloadGB)) download").foregroundStyle(.secondary)
+        }
+    }
+
+    private var arabicOnlyRow: some View {
+        let inUse = state.translatorInUse == nil
+        return HStack(alignment: .top) {
+            Picker("", selection: Binding(get: { inUse }, set: { _ in state.onArabicOnly() })) {
+                Text("").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            .disabled(!state.canSwitch)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Arabic only").fontWeight(.semibold)
+                Text("Type what you said, without translating").foregroundStyle(.secondary)
+            }
+            Spacer()
+            if inUse { Text("In use").foregroundStyle(.secondary) }
         }
     }
 
