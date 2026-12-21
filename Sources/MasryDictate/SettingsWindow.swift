@@ -30,6 +30,11 @@ final class SettingsState: ObservableObject {
             case .delete: false
             }
         }
+
+        var isDownload: Bool {
+            if case .download = self { return true }
+            return false
+        }
     }
 
     /// The `rowErrors` key of the "Arabic only" row.
@@ -43,6 +48,8 @@ final class SettingsState: ObservableObject {
     @Published var download: Download?
     /// False until the speech model is loaded, while a model is loading and while dictation is in progress.
     @Published var canSwitch = false
+    /// No recording and no dictation waiting to be transcribed or delivered.
+    @Published var dictationIdle = true
     @Published var freeDiskGB = 0.0
     @Published var models = ModelStatus.loading
     @Published var permissions = Permissions(
@@ -76,7 +83,7 @@ final class SettingsState: ObservableObject {
     }
 
     static func measureFreeDiskGB() -> Double {
-        let values = try? ModelStore.cacheDirectory.deletingLastPathComponent()
+        let values = try? nearestExistingAncestor(of: ModelStore.cacheDirectory)
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return Double(values?.volumeAvailableCapacityForImportantUsage ?? 0) / 1_073_741_824
     }
@@ -95,23 +102,27 @@ final class SettingsState: ObservableObject {
 final class SettingsWindow {
     let state = SettingsState()
 
-    private lazy var window: NSWindow = {
+    private var window: NSWindow?
+
+    var isVisible: Bool { window?.isVisible ?? false }
+
+    func show(page: SettingsPage) {
+        state.page = page
+        let window = window ?? makeWindow()
+        if !window.isVisible { window.center() }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeWindow() -> NSWindow {
         let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(state: state)))
         window.title = "Masry Dictate Settings"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.contentMinSize = NSSize(width: 760, height: 520)
         window.setContentSize(NSSize(width: 820, height: 640))
         window.isReleasedWhenClosed = false
+        self.window = window
         return window
-    }()
-
-    var isVisible: Bool { window.isVisible }
-
-    func show(page: SettingsPage) {
-        state.page = page
-        if !window.isVisible { window.center() }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -390,7 +401,12 @@ private struct ModelsPage: View {
     private func errorLine(_ error: SettingsState.RowError, retry: @escaping () -> Void) -> some View {
         HStack {
             Text(error.text).foregroundStyle(.red)
-            if error.retryable { Button("Retry", action: retry).disabled(state.download != nil) }
+            if error.retryable {
+                Button("Retry", action: retry).disabled(!canRetry(
+                    download: error.isDownload, downloading: state.download != nil,
+                    dictationIdle: state.dictationIdle, canSwitch: state.canSwitch, models: state.models
+                ))
+            }
         }
     }
 

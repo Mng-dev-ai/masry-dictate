@@ -56,6 +56,11 @@ public final class Preferences {
         set { defaults.set(newValue ?? Self.none, forKey: Self.translatorKey) }
     }
 
+    /// Stores no translator if `repo`, now deleted, is the chosen one, so a later download of it isn't loaded.
+    public func forgetTranslator(_ repo: String) {
+        if translator == repo { translator = nil }
+    }
+
     /// The stored output language; nil means Egyptian Arabic.
     public var target: String? {
         defaults.string(forKey: Self.targetKey).flatMap { languages.contains($0) ? $0 : nil }

@@ -274,6 +274,26 @@ struct DictationFlowTests {
         #expect(system.log.contains("post ⌘V"))
     }
 
+    @Test func menuStaysBusyWhileAResultWaitsForDelivery() async {
+        let (flow, system) = makeFlow()
+        await dictateOnce(flow, system, target: "English")
+        flow.press(notReady: nil)
+        await system.finishDictation(.success("hello"))
+        system.now += 0.5
+        system.nextStop = .tooShort
+        flow.interrupt()
+        let allowed = Permissions(microphone: .authorized, accessibility: true, accessibilityGrantedThisSession: false)
+        let menu = MenuState(
+            status: Status(models: .ready, permissions: allowed, recording: flow.isRecording, working: flow.pendingWork),
+            keyLabel: "right ⌘", storedTarget: "English", translatorInUse: true, languages: ["English"], recent: [],
+            lastError: nil
+        )
+        #expect(menu.entries.prefix(2) == [
+            .item(MenuItem("Preparing English text…", enabled: false)), .separator,
+        ])
+        #expect(flow.pill == nil)
+    }
+
     @Test func pastesRunInSequenceAndRestoreTheClipboard() async {
         let (flow, system) = makeFlow()
         await dictateOnce(flow, system)

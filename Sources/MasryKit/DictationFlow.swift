@@ -140,6 +140,11 @@ public final class DictationFlow {
         return working
     }
 
+    /// Working on the head job, finished or not, or nil when the queue is empty.
+    public var pendingWork: PillContent? {
+        jobs.first.map { .working(target: $0.target) }
+    }
+
     /// Working on the oldest unfinished job, or nil when there is none.
     public var working: PillContent? {
         jobs.first { !$0.phase.isFinished }.map { .working(target: $0.target) }

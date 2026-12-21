@@ -138,6 +138,24 @@ struct MenuTests {
         #expect(Status(models: .ready, permissions: allowed, recording: false, working: nil) == .ready)
     }
 
+    @Test func actionsCarryTheFullTextAndOpenModels() {
+        var state = ready
+        state.translatorInUse = false
+        guard case .item(let recent) = state.entries[4], case .item(let output) = state.entries[3] else {
+            Issue.record("no Recent or Output item")
+            return
+        }
+        #expect(recent.submenu?[1] == .item(MenuItem(
+            String(repeating: "a", count: 60) + "…", action: .copyRecent(String(repeating: "a", count: 61)),
+            toolTip: "Click to copy"
+        )))
+        #expect(output.submenu?.last == .item(MenuItem("Set Up Translation…", action: .open(.models))))
+        for models in [ModelStatus.failed, .needsDownload, .downloading(fraction: 0.42)] {
+            state.status = Status(models: models, permissions: allowed, recording: false, working: nil)
+            #expect(state.entries.first == .item(MenuItem(state.status.text, action: .open(.models))))
+        }
+    }
+
     @Test func permissionStatusOpensPermissions() {
         var state = ready
         state.status = .microphoneNeeded

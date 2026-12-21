@@ -70,6 +70,16 @@ final class PreferencesTests {
         #expect(preferences().translatorToLoad(downloaded: [nano, nileChat]) == nil)
     }
 
+    @Test func deletingTheStoredTranslatorForgetsItEvenIfItWasNotLoaded() {
+        defaults.set(nano, forKey: "speech")
+        preferences().migrate(firstDownloadedTranslator: nileChat)
+        preferences().forgetTranslator(nano)
+        #expect(preferences().translator == nileChat)
+        preferences().forgetTranslator(nileChat)
+        #expect(defaults.string(forKey: "translator") == "none")
+        #expect(preferences().translatorToLoad(downloaded: [nano, nileChat]) == nil)
+    }
+
     @Test func downloadingATranslatorDoesNotSelectIt() {
         defaults.set(nano, forKey: "speech")
         preferences().migrate(firstDownloadedTranslator: nil)

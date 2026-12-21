@@ -17,6 +17,24 @@ extension MicrophoneAccess {
     }
 }
 
+/// `url`, or its closest ancestor that exists, so a volume can be measured before the app's folder is created.
+public func nearestExistingAncestor(of url: URL) -> URL {
+    var url = url.standardizedFileURL
+    while !FileManager.default.fileExists(atPath: url.path), url.pathComponents.count > 1 {
+        url.deleteLastPathComponent()
+    }
+    return url
+}
+
+/// Whether a model row's Retry can be clicked: never while a download runs or dictation is in progress; a load also
+/// needs the models switchable, unless it retries the speech model that failed to load.
+public func canRetry(download: Bool, downloading: Bool, dictationIdle: Bool, canSwitch: Bool, models: ModelStatus)
+    -> Bool
+{
+    guard !downloading, dictationIdle else { return false }
+    return download || canSwitch || models == .failed
+}
+
 /// The two macOS permissions dictation needs.
 public struct Permissions: Equatable, Sendable {
     public var microphone: MicrophoneAccess

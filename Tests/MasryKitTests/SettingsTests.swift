@@ -44,6 +44,26 @@ struct SettingsTests {
         #expect(permissions.missing)
     }
 
+    @Test func freeDiskIsMeasuredOnTheNearestExistingFolder() {
+        let existing = FileManager.default.temporaryDirectory
+        let missing = existing.appending(path: "MasryKitTests-\(UUID().uuidString)/Models")
+        #expect(nearestExistingAncestor(of: missing).path == existing.standardizedFileURL.path)
+        #expect(nearestExistingAncestor(of: existing).path == existing.standardizedFileURL.path)
+    }
+
+    @Test func retryEnablement() {
+        #expect(!canRetry(download: true, downloading: true, dictationIdle: true, canSwitch: true, models: .ready))
+        #expect(!canRetry(download: false, downloading: true, dictationIdle: true, canSwitch: true, models: .failed))
+        #expect(!canRetry(download: true, downloading: false, dictationIdle: false, canSwitch: false, models: .ready))
+        #expect(!canRetry(download: false, downloading: false, dictationIdle: false, canSwitch: false, models: .failed))
+        #expect(!canRetry(download: false, downloading: false, dictationIdle: true, canSwitch: false, models: .loading))
+        #expect(canRetry(download: false, downloading: false, dictationIdle: true, canSwitch: true, models: .ready))
+        #expect(canRetry(download: false, downloading: false, dictationIdle: true, canSwitch: false, models: .failed))
+        #expect(canRetry(
+            download: true, downloading: false, dictationIdle: true, canSwitch: false, models: .needsDownload
+        ))
+    }
+
     @Test func launchMakesNoPermissionRequests() throws {
         let main = try source("MasryDictate/main.swift")
         let start = try #require(main.range(of: "func applicationDidFinishLaunching"))
