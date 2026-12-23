@@ -1,46 +1,75 @@
 # Masry Dictate
 
-A macOS menu-bar app for Egyptian Arabic dictation. Hold the right ⌘ key, speak Egyptian Arabic, and the
-transcript (or its translation) is typed at the cursor in any app. Everything runs on the Mac with
-[MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machine.
+A macOS menu-bar app for Egyptian Arabic dictation. Hold the dictation key (right ⌘ unless you pick another), speak
+Egyptian Arabic, and the transcript (or its translation) is typed at the cursor in any app. Everything runs on the Mac
+with [MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machine.
 
 ## Install
 
 1. Download `Masry.Dictate.dmg` from the [latest release](https://github.com/Mng-dev-ai/masry-dictate/releases/latest),
    open it and drag **Masry Dictate** to **Applications**. The app is signed and notarized by Apple.
-2. Open it. A setup window downloads the two models (about 9 GB) once, with progress. If the download stops, click
-   **Retry** and it resumes where it left off. Closing the window is fine: the menu-bar item reopens it.
-3. Allow the **microphone** when macOS asks.
-4. Turn on **Accessibility** so it can type into other apps: System Settings → Privacy & Security → Accessibility →
-   enable Masry Dictate. Without it, results go to the clipboard and the app tells you so.
+2. Open it. The first time, Settings opens on **Models**: click **Download** next to Cohere Transcribe 2 Nano
+   (0.5 GB). If the download stops, click **Retry** and it resumes where it left off. Closing the window is fine:
+   **Settings…** (⌘,) in the menu-bar menu reopens it.
+3. Optionally, download and select a translation model in Settings (see below). Without one, dictation types the Egyptian
+   Arabic transcript.
+4. On the **Permissions** page of Settings, allow the **microphone** and turn on **Accessibility**, which lets the
+   app notice the dictation key and type into other apps. Without Accessibility, results go to the clipboard and the
+   app tells you so.
 
 ### Requirements
 
 - Apple Silicon Mac (M1 or later) on macOS 14 or later.
-- 16 GB of memory or more: both models stay loaded (~8.5 GB) so each dictation takes about a second.
-- About 10 GB of free disk for the models, stored in `~/Library/Application Support/Masry Dictate/Models`.
+- 8 GB of memory runs Nano with Nile-Chat 4B (4-bit), about 2.8 GB together; Nano alone uses about 0.6 GB.
+  Nile-Chat 12B needs 16 GB. Settings shows which translation models suit your Mac.
+- Free disk for the models, stored in `~/Library/Application Support/Masry Dictate/Models`: 0.5 GB for Nano (2.3–2.4
+  GB for the other speech models) plus 2.1–6.2 GB per translation model.
 
 ## Use
 
-- **Dictate:** click into any text field, hold **right ⌘**, speak, and let go. A small pill near the pointer shows a
-  level meter while you speak and "Translating" while it works; the result is pasted at the cursor and your
-  clipboard is restored. Pressing another key while holding ⌘ (⌘C, ⌘Tab, …) cancels, so shortcuts still work.
-- **Output Language** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
-  "Egyptian Arabic (no translation)" to get the transcript itself.
-- **Recent:** the last 10 results; click one to copy it. They are stored only on this Mac; **Clear History** removes
-  them.
-- **Open at Login:** start the app automatically.
+- **Dictate:** click into any text field, hold the dictation key (**right ⌘** by default), speak, and let go. A
+  small pill at the bottom of the screen shows a level meter while you speak and "Transcribing…" (or "Preparing
+  English text…") while it works; the result is pasted at the cursor and your clipboard is restored. You can start
+  the next dictation while one is still working; results paste in order. Pressing another key while holding it (⌘C,
+  ⌘Tab, …) cancels, so shortcuts still work.
+- **Output** (menu-bar menu): English, French, German, Spanish, Italian, Portuguese, Japanese, or
+  "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model
+  selected in Settings; a downloaded model is only used once you select it, and "Arabic only" turns translation off.
+- **Settings…** (⌘,): **General** sets the dictation key (right ⌘, right ⌥, right ⌃ or Fn; for Fn, set "Press 🌐
+  key to" to "Do Nothing" in System Settings → Keyboard), the output language and opening at login; **History** lists
+  every dictation by day, with search and Copy; **Permissions** shows and grants the two permissions; **Models**
+  downloads, picks or deletes the speech model (Cohere Transcribe 2 Nano by default, Cohere Transcribe 2, or Cohere
+  Transcribe Arabic) and a translation model. Each translation model shows how much memory it needs and whether it
+  suits this Mac:
+
+  | Model | Download | Memory while running, with Cohere Transcribe Arabic | |
+  |---|---|---|---|
+  | Nile-Chat 12B | 6.2 GB | 9.0 GB | best quality, about 1 s per sentence |
+  | Nile-Chat 4B (8-bit) | 3.9 GB | 6.6 GB | good quality, about 0.4 s per sentence |
+  | Nile-Chat 4B (4-bit) | 2.1 GB | 4.7 GB | good quality, about 0.3 s per sentence |
+
+- **Recent** (menu-bar menu): the 5 newest results; click one to copy it. **Show History…** opens the History page.
+- **History:** every result, with its Arabic transcript, time, language and models, is saved with no limit to
+  `~/Library/Application Support/Masry Dictate/History.jsonl` on this Mac only. **Clear All…** on the History page
+  deletes it. If saving fails (a full disk, say), the menu and the History page say so.
 
 ## How it works
 
-- **Speech → Arabic text:** Cohere Transcribe Arabic, 8-bit MLX
-  ([majentik/cohere-transcribe-arabic-07-2026-MLX-8bit](https://huggingface.co/majentik/cohere-transcribe-arabic-07-2026-MLX-8bit))
-  via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift).
-- **Translation:** [Nile-Chat 12B](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B), a Gemma 3 model trained on
-  Egyptian Arabic, converted to 4-bit MLX
+- **Speech → Arabic text:** Cohere Transcribe 2 Nano by default, or Cohere Transcribe 2, 8-bit MLX
+  ([nativ-community/cohere-transcribe-2.0-nano-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-nano-8bit),
+  [nativ-community/cohere-transcribe-2.0-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-8bit)),
+  in clean transcript mode, detecting the language itself on recordings of 4 s or longer; or Cohere Transcribe
+  Arabic, 8-bit MLX
+  ([majentik/cohere-transcribe-arabic-07-2026-MLX-8bit](https://huggingface.co/majentik/cohere-transcribe-arabic-07-2026-MLX-8bit)).
+  All run via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift).
+- **Translation (optional):** [Nile-Chat](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B), Gemma 3 models trained
+  on Egyptian Arabic, converted to MLX: 12B 4-bit
   ([Mng-dev-ai/Nile-Chat-12B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-12B-MLX-4bit), made with
-  [training/convert_nilechat_colab.ipynb](training/convert_nilechat_colab.ipynb)) via
-  [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm). It is prompted in Egyptian Arabic
+  [training/convert_nilechat_colab.ipynb](training/convert_nilechat_colab.ipynb)), 4B 8-bit
+  ([Mng-dev-ai/Nile-Chat-4B-MLX-8bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-4B-MLX-8bit)) and 4B 4-bit
+  ([Mng-dev-ai/Nile-Chat-4B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-4B-MLX-4bit)), run via
+  [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm). None is bundled; you pick one in Settings. They are
+  prompted in Egyptian Arabic
   ("ترجم من المصري للإنجليزي:"), the format it was trained on; English instructions make it echo the input.
   Nile-Chat is licensed under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
 
@@ -51,9 +80,11 @@ Xcode 27 (mlx-audio-swift needs Swift 6.3+).
 ```sh
 ./build.sh            # build/Masry Dictate.app, signed with your "Apple Development" certificate
 ./make_installer.sh   # build/Masry Dictate.dmg (drag to Applications)
+swift test --filter MasryKitTests   # unit tests of the dictation flow (MasryKit has no MLX code)
 ```
 
-- `build.sh` uses `xcodebuild` rather than `swift build`, because only Xcode compiles MLX's Metal shaders.
+- `build.sh` uses `xcodebuild` rather than `swift build`, because only Xcode compiles MLX's Metal shaders. It turns
+  off Metal fast math, which Cohere Transcribe 2 needs for correct results.
 - `SIGN_IDENTITY` overrides the signing certificate. Builds use the hardened runtime and the microphone entitlement
   in `MasryDictate.entitlements`.
 - `build.sh` bundles the toolchain's `libswiftCompatibilitySpan.dylib`, which macOS only ships from 26 on, so the app
@@ -79,13 +110,18 @@ app's own engine, to compare models or prompts (it downloads the models first if
 
 ```sh
 xcodebuild -scheme TranslatorEval -configuration Release -destination 'platform=macOS' \
-    -derivedDataPath .build/xcode -skipMacroValidation build
+    -derivedDataPath .build/xcode -skipMacroValidation \
+    MTL_FAST_MATH=NO MTL_MATH_MODE=SAFE MTL_MATH_FP32_FUNCTIONS=PRECISE build
 .build/xcode/Build/Products/Release/TranslatorEval eval/sentences.txt
 ```
+
+An optional second argument is a local MLX model directory to use as the translator instead of the app's Nile-Chat 12B.
 
 ## Layout
 
 - `Sources/MasryEngine`: downloads/finds the models (`ModelStore`) and runs dictation (`Dictation` actor).
+- `Sources/MasryKit`: the pure logic (pill, job queue, ordered pasting, menu, preferences, history store and search),
+  tested in `Tests/MasryKitTests`.
 - `Sources/MasryDictate`: the menu-bar app (setup window, hotkey, recorder, overlay, paste, history, open at login).
 - `Sources/TranslatorEval`: the translation check above.
 - `assets/make_icon.swift`: draws the app icon at build time.
