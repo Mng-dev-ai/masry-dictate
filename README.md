@@ -83,6 +83,14 @@ Xcode 27 (mlx-audio-swift needs Swift 6.3+).
 swift test --filter MasryKitTests   # unit tests of the dictation flow (MasryKit has no MLX code)
 ```
 
+The built app has two developer flags; neither loads models nor touches your settings:
+
+```sh
+APP="build/Masry Dictate.app/Contents/MacOS/MasryDictate"
+"$APP" --render /tmp/masry-renders              # PNGs of the pill and every Settings page, text dumps of the menu
+"$APP" --history-fixture /tmp/history.jsonl 50000   # a History file of 50,000 sample entries, for load testing
+```
+
 - `build.sh` uses `xcodebuild` rather than `swift build`, because only Xcode compiles MLX's Metal shaders. It turns
   off Metal fast math, which Cohere Transcribe 2 needs for correct results.
 - `SIGN_IDENTITY` overrides the signing certificate. Builds use the hardened runtime and the microphone entitlement
@@ -122,6 +130,6 @@ An optional second argument is a local MLX model directory to use as the transla
 - `Sources/MasryEngine`: downloads/finds the models (`ModelStore`) and runs dictation (`Dictation` actor).
 - `Sources/MasryKit`: the pure logic (pill, job queue, ordered pasting, menu, preferences, history store and search),
   tested in `Tests/MasryKitTests`.
-- `Sources/MasryDictate`: the menu-bar app (setup window, hotkey, recorder, overlay, paste, history, open at login).
+- `Sources/MasryDictate`: the menu-bar app (Settings window, hotkey, recorder, pill overlay, paste, open at login).
 - `Sources/TranslatorEval`: the translation check above.
 - `assets/make_icon.swift`: draws the app icon at build time.
