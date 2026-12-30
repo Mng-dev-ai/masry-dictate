@@ -1,0 +1,45 @@
+name: Spike windows translate quants
+on:
+  push:
+    branches: [spike/windows-translate]
+    paths: [.github/workflows/spike-windows-translate-quants.yml]
+permissions:
+  contents: read
+env:
+  LLAMA_TAG: b13842
+  X64_SHA: a6c9d4ab72451987e386e99ea1c44e8770eff8ae1593cbfd57e2b52ec0691a01
+  PYTHONUTF8: "1"
+defaults:
+  run:
+    shell: bash
+jobs:
+  quant:
+    name: ${{ matrix.file }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - file: Nile-Chat-4B-i1-GGUF/resolve/5b6a61812e661ed964fa0c608f51787c8b56a66d/Nile-Chat-4B.i1-Q4_K_M.gguf
+            sha: 80778a911909ce0221b4637ac2fe751577382fa7b17ee2e1f8b300aca7c3e8fa
+          - file: Nile-Chat-4B-i1-GGUF/resolve/5b6a61812e661ed964fa0c608f51787c8b56a66d/Nile-Chat-4B.i1-Q5_K_M.gguf
+            sha: 9a061269366742f5370e08e72bc7a810db132c36c0fe2587540821895dcba7ee
+          - file: Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q5_K_M.gguf
+            sha: 63d51673d3b4a46975d8ccd415686bf439443888620ad1dfc0181423c30ce8ef
+          - file: Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q6_K.gguf
+            sha: 8f6b59d26ac73913ecd57c02b91eacab5cea3ae6196c92d0278f9b73ce1eaa3d
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch
+        run: |
+          powershell -c "Get-CimInstance Win32_Processor | fl Name"
+          curl -fsSL --retry 3 -o llama.zip "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/llama-$LLAMA_TAG-bin-win-cpu-x64.zip"
+          echo "$X64_SHA *llama.zip" | sha256sum -c
+          7z x -ollama llama.zip > /dev/null
+          curl -fsSL --retry 5 -o model.gguf "https://huggingface.co/mradermacher/${{ matrix.file }}"
+          echo "${{ matrix.sha }} *model.gguf" | sha256sum -c
+      - name: Measure
+        run: |
+          python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt q.json 25 -t 4 -lv 4
+          grep -iE 'AVX|loaded .*backend|buffer size' q.json.log | cut -c1-300 | head
