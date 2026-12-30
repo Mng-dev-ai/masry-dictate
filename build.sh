@@ -4,10 +4,12 @@
 set -eu
 cd "$(dirname "$0")"
 
+./build_tinyasr.sh
+
 # xcodebuild (not `swift build`) compiles MLX's Metal shaders; the flag allows mlx-swift-lm's tokenizer macro.
 # Precise Metal math, as mlx-audio-swift requires for Cohere Transcribe 2 (Config/MLX.xcconfig in that repo).
 xcodebuild -quiet -scheme MasryDictate -configuration Release -destination 'platform=macOS' \
-    -derivedDataPath .build/xcode -skipMacroValidation \
+    -derivedDataPath .build/xcode -skipMacroValidation ARCHS=arm64 \
     MTL_FAST_MATH=NO MTL_MATH_MODE=SAFE MTL_MATH_FP32_FUNCTIONS=PRECISE build
 products=".build/xcode/Build/Products/Release"
 app="build/Masry Dictate.app"
@@ -15,6 +17,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$products/MasryDictate" "$app/Contents/MacOS/"
 cp -R "$products"/*.bundle "$app/Contents/Resources/"
+cp .build/tinyasr/LICENSE "$app/Contents/Resources/tinyasr-LICENSE.txt"
 # Swift 6.2 code links libswiftCompatibilitySpan, which macOS only ships from 26 on. Bundle the toolchain's
 # back-deployment copy (as Xcode does for app targets) so macOS 14-15 can launch the app; the binary's
 # /usr/lib/swift rpath still prefers the system copy where it exists.

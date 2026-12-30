@@ -1,15 +1,16 @@
 # Masry Dictate
 
 A macOS menu-bar app for Egyptian Arabic dictation. Hold the dictation key (right ⌘ unless you pick another), speak
-Egyptian Arabic, and the transcript (or its translation) is typed at the cursor in any app. Everything runs on the Mac
-with [MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machine.
+Egyptian Arabic, and the transcript (or its translation) is typed at the cursor in any app. Everything runs on the Mac:
+the default speech model on the CPU with [tinyasr](https://github.com/dkaraush/tinyasr), a Rust library, and the other
+models with [MLX](https://github.com/ml-explore/mlx). No audio or text leaves the machine.
 
 ## Install
 
 1. Download `Masry.Dictate.dmg` from the [latest release](https://github.com/Mng-dev-ai/masry-dictate/releases/latest),
    open it and drag **Masry Dictate** to **Applications**. The app is signed and notarized by Apple.
-2. Open it. The first time, Settings opens on **Models**: click **Download** next to Cohere Transcribe 2 Nano
-   (0.5 GB). If the download stops, click **Retry** and it resumes where it left off. Closing the window is fine:
+2. Open it. The first time, Settings opens on **Models**: click **Download** next to TinyASR Arabic
+   (32 MB). If the download stops, click **Retry** and it resumes where it left off. Closing the window is fine:
    **Settings…** (⌘,) in the menu-bar menu reopens it.
 3. Optionally, download and select a translation model in Settings (see below). Without one, dictation types the Egyptian
    Arabic transcript.
@@ -20,10 +21,11 @@ with [MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machi
 ### Requirements
 
 - Apple Silicon Mac (M1 or later) on macOS 14 or later.
-- 8 GB of memory runs Nano with Nile-Chat 4B (4-bit), about 2.8 GB together; Nano alone uses about 0.6 GB.
-  Nile-Chat 12B needs 16 GB. Settings shows which translation models suit your Mac.
-- Free disk for the models, stored in `~/Library/Application Support/Masry Dictate/Models`: 0.5 GB for Nano (2.3–2.4
-  GB for the other speech models) plus 2.1–6.2 GB per translation model.
+- 8 GB of memory runs Cohere Transcribe 2 Nano with Nile-Chat 4B (4-bit), about 2.8 GB together; Nano alone uses about
+  0.6 GB. Nile-Chat 12B needs 16 GB. Settings shows which translation models suit your Mac.
+- Free disk for the models, stored in `~/Library/Application Support/Masry Dictate/Models`: 32 MB for TinyASR
+  Arabic (0.5 GB for Cohere Transcribe 2 Nano, 2.3–2.4 GB for the other speech models) plus 2.1–6.2 GB per translation
+  model.
 
 ## Use
 
@@ -38,9 +40,9 @@ with [MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machi
 - **Settings…** (⌘,): **General** sets the dictation key (right ⌘, right ⌥, right ⌃ or Fn; for Fn, set "Press 🌐
   key to" to "Do Nothing" in System Settings → Keyboard), the output language and opening at login; **History** lists
   every dictation by day, with search and Copy; **Permissions** shows and grants the two permissions; **Models**
-  downloads, picks or deletes the speech model (Cohere Transcribe 2 Nano by default, Cohere Transcribe 2, or Cohere
-  Transcribe Arabic) and a translation model. Each translation model shows how much memory it needs and whether it
-  suits this Mac:
+  downloads, picks or deletes the speech model (TinyASR Arabic by default, Cohere Transcribe 2 Nano, Cohere
+  Transcribe 2, or Cohere Transcribe Arabic) and a translation model. Each translation model shows how much memory it
+  needs and whether it suits this Mac:
 
   | Model | Download | Memory while running, with Cohere Transcribe Arabic | |
   |---|---|---|---|
@@ -55,13 +57,16 @@ with [MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machi
 
 ## How it works
 
-- **Speech → Arabic text:** Cohere Transcribe 2 Nano by default, or Cohere Transcribe 2, 8-bit MLX
+- **Speech → Arabic text:** TinyASR's Arabic model by default
+  ([TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), Apache-2.0), run on the CPU by
+  [tinyasr](https://github.com/dkaraush/tinyasr) (Apache-2.0), which `build_tinyasr.sh` builds from a pinned commit; or
+  Cohere Transcribe 2 Nano or Cohere Transcribe 2, 8-bit MLX
   ([nativ-community/cohere-transcribe-2.0-nano-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-nano-8bit),
   [nativ-community/cohere-transcribe-2.0-8bit](https://huggingface.co/nativ-community/cohere-transcribe-2.0-8bit)),
   in clean transcript mode, detecting the language itself on recordings of 4 s or longer; or Cohere Transcribe
   Arabic, 8-bit MLX
   ([majentik/cohere-transcribe-arabic-07-2026-MLX-8bit](https://huggingface.co/majentik/cohere-transcribe-arabic-07-2026-MLX-8bit)).
-  All run via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift).
+  The Cohere models run via [mlx-audio-swift](https://github.com/Neywa-Labs/mlx-audio-swift).
 - **Translation (optional):** [Nile-Chat](https://huggingface.co/MBZUAI-Paris/Nile-Chat-12B), Gemma 3 models trained
   on Egyptian Arabic, converted to MLX: 12B 4-bit
   ([Mng-dev-ai/Nile-Chat-12B-MLX-4bit](https://huggingface.co/Mng-dev-ai/Nile-Chat-12B-MLX-4bit), made with
@@ -75,13 +80,16 @@ with [MLX](https://github.com/ml-explore/mlx); no audio or text leaves the machi
 
 ## Build from source
 
-Xcode 27 (mlx-audio-swift needs Swift 6.3+).
+Xcode 27 (mlx-audio-swift needs Swift 6.3+) and Rust 1.85 or later, installed with [rustup](https://rustup.rs).
 
 ```sh
 ./build.sh            # build/Masry Dictate.app, signed with your "Apple Development" certificate
 ./make_installer.sh   # build/Masry Dictate.dmg (drag to Applications)
 swift test --filter MasryKitTests   # unit tests of the dictation flow (MasryKit has no MLX code)
 ```
+
+`build.sh` runs `./build_tinyasr.sh`, which builds the tinyasr library that both executables link. Run it once yourself
+before `swift test` or a direct `xcodebuild` if you haven't run `build.sh`.
 
 The built app has two developer flags; neither loads models nor touches your settings:
 
@@ -117,8 +125,9 @@ the DMG is then attached to the run.
 app's own engine, to compare models or prompts (it downloads the models first if they are missing):
 
 ```sh
+./build_tinyasr.sh
 xcodebuild -scheme TranslatorEval -configuration Release -destination 'platform=macOS' \
-    -derivedDataPath .build/xcode -skipMacroValidation \
+    -derivedDataPath .build/xcode -skipMacroValidation ARCHS=arm64 \
     MTL_FAST_MATH=NO MTL_MATH_MODE=SAFE MTL_MATH_FP32_FUNCTIONS=PRECISE build
 .build/xcode/Build/Products/Release/TranslatorEval eval/sentences.txt
 ```
@@ -127,7 +136,9 @@ An optional second argument is a local MLX model directory to use as the transla
 
 ## Layout
 
-- `Sources/MasryEngine`: downloads/finds the models (`ModelStore`) and runs dictation (`Dictation` actor).
+- `Sources/MasryEngine`: downloads/finds the models (`ModelStore`) and runs dictation (`Dictation` actor,
+  with `TinyASR` for the TinyASR model).
+- `Sources/CTinyASR`: tinyasr's C header, copied from the commit `build_tinyasr.sh` pins.
 - `Sources/MasryKit`: the pure logic (pill, job queue, ordered pasting, menu, preferences, history store and search),
   tested in `Tests/MasryKitTests`.
 - `Sources/MasryDictate`: the menu-bar app (Settings window, hotkey, recorder, pill overlay, paste, open at login).

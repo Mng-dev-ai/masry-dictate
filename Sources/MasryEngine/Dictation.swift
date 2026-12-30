@@ -21,10 +21,15 @@ public let translationTargets: KeyValuePairs<String, String> = [
     "Japanese": "للياباني",
 ]
 
-/// A speech model and, optionally, a translator. An actor, so GPU work runs one request at a time off the main
+/// A speech model and, optionally, a translator. An actor, so model work runs one request at a time off the main
 /// thread.
 public actor Dictation {
-    private var asr: any STTGenerationModel
+    private enum SpeechEngine {
+        case mlx(any STTGenerationModel)
+        case tinyASR(TinyASR)
+    }
+
+    private var asr: SpeechEngine
     private var translator: ModelContainer?
 
     public init(speech: URL) async throws {
@@ -52,8 +57,15 @@ public actor Dictation {
 
     /// Transcribes Egyptian Arabic speech, then translates it unless `target` is nil or there is no translator.
     public func dictate(_ audio: URL, target: String?) async throws -> DictationResult {
-        let (_, samples) = try loadAudioArray(from: audio, sampleRate: 16_000)
-        let arabic = try Self.transcribe(samples, with: asr).trimmingCharacters(in: .whitespacesAndNewlines)
+        let transcript: String
+        switch asr {
+        case .mlx(let model):
+            let (_, samples) = try loadAudioArray(from: audio, sampleRate: 16_000)
+            transcript = try Self.transcribe(samples, with: model)
+        case .tinyASR(let model):
+            transcript = try model.transcribe(audio)
+        }
+        let arabic = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let target, !arabic.isEmpty else { return DictationResult(transcript: arabic, translation: nil) }
         return DictationResult(transcript: arabic, translation: try await translate(arabic, to: target))
     }
@@ -77,11 +89,15 @@ public actor Dictation {
         ).text
     }
 
-    /// Loads the speech model and runs it once, which compiles its GPU kernels before the user's first dictation.
-    private static func loadSpeech(from directory: URL) async throws -> any STTGenerationModel {
+    /// Loads the speech model and runs it once, which compiles an MLX model's GPU kernels before the user's first
+    /// dictation.
+    private static func loadSpeech(from directory: URL) async throws -> SpeechEngine {
+        if FileManager.default.fileExists(atPath: directory.appending(path: TinyASR.recognizerFile).path) {
+            return .tinyASR(try TinyASR(directory: directory))
+        }
         let asr = try await STT.loadModel(modelRepo: directory.path)
         _ = try transcribe(MLXArray.zeros([16_000]), with: asr)
-        return asr
+        return .mlx(asr)
     }
 
     private static func translate(_ arabic: String, to target: String, with translator: ModelContainer) async throws

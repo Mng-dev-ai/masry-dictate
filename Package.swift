@@ -1,6 +1,11 @@
 // swift-tools-version:6.2
 import PackageDescription
 
+let tinyASR: [LinkerSetting] = [
+    .unsafeFlags(["\(Context.packageDirectory)/.build/tinyasr/libtinyasr.a"]),
+    .linkedLibrary("z"),
+]
+
 let package = Package(
     name: "MasryDictate",
     platforms: [.macOS(.v14)],
@@ -23,12 +28,14 @@ let package = Package(
                 .product(name: "Tokenizers", package: "swift-transformers"),
                 .product(name: "MLXAudioSTT", package: "mlx-audio-swift"),
                 .product(name: "MLXAudioCore", package: "mlx-audio-swift"),
+                "CTinyASR",
                 "MasryKit",
             ]
         ),
+        .target(name: "CTinyASR"),
         .target(name: "MasryKit"),
-        .executableTarget(name: "MasryDictate", dependencies: ["MasryEngine", "MasryKit"]),
-        .executableTarget(name: "TranslatorEval", dependencies: ["MasryEngine"]),
+        .executableTarget(name: "MasryDictate", dependencies: ["MasryEngine", "MasryKit"], linkerSettings: tinyASR),
+        .executableTarget(name: "TranslatorEval", dependencies: ["MasryEngine"], linkerSettings: tinyASR),
         .testTarget(name: "MasryKitTests", dependencies: ["MasryKit"]),
     ],
     swiftLanguageModes: [.v5]

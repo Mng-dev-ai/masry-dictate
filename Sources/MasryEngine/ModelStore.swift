@@ -8,17 +8,20 @@ public struct SpeechModel: Sendable, Equatable {
     public let downloadGB: Double
     public let summary: String
 
-    public static let catalog = [
-        SpeechModel(
-            name: "Cohere Transcribe 2 Nano", repo: "nativ-community/cohere-transcribe-2.0-nano-8bit", downloadGB: 0.5,
-            summary: "Smallest and fastest · weaker on mixed Arabic and English"),
-        SpeechModel(
-            name: "Cohere Transcribe 2", repo: "nativ-community/cohere-transcribe-2.0-8bit", downloadGB: 2.4,
-            summary: "Newer 14-language model · best with mixed Arabic and English"),
-        SpeechModel(
-            name: "Cohere Transcribe Arabic", repo: "majentik/cohere-transcribe-arabic-07-2026-MLX-8bit",
-            downloadGB: 2.3, summary: "Arabic-only model"),
-    ]
+    public static let tinyASRArabic = SpeechModel(
+        name: "TinyASR Arabic", repo: "TelegramMessenger/TinyASR", downloadGB: 0.031,
+        summary: "Smallest · Arabic only · runs on the CPU")
+    public static let cohereNano = SpeechModel(
+        name: "Cohere Transcribe 2 Nano", repo: "nativ-community/cohere-transcribe-2.0-nano-8bit", downloadGB: 0.5,
+        summary: "Smallest Cohere model · weaker on mixed Arabic and English")
+    public static let cohereTranscribe2 = SpeechModel(
+        name: "Cohere Transcribe 2", repo: "nativ-community/cohere-transcribe-2.0-8bit", downloadGB: 2.4,
+        summary: "Newer 14-language model · best with mixed Arabic and English")
+    public static let cohereArabic = SpeechModel(
+        name: "Cohere Transcribe Arabic", repo: "majentik/cohere-transcribe-arabic-07-2026-MLX-8bit",
+        downloadGB: 2.3, summary: "Arabic-only model")
+
+    public static let catalog = [tinyASRArabic, cohereNano, cohereTranscribe2, cohereArabic]
 }
 
 /// A translation model the app offers. Sizes are in GB of 2^30 bytes; memory, measured while running, includes
@@ -69,15 +72,21 @@ public enum ModelStore {
     public static let cacheDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appending(path: "Masry Dictate/Models")
 
-    // Only what the Swift loaders read; some speech repos also ship Python code and docs.
-    private static let files = ["*.json", "*.safetensors", "*.jinja", "tokenizer.model"]
+    /// The revision and files to download: of TinyASR's repo, which holds many languages, the Arabic model at a pinned
+    /// commit; of the MLX repos, only what the Swift loaders read, as some also ship Python code and docs.
+    private static func contents(of repo: String) -> (revision: String, files: [String]) {
+        repo == SpeechModel.tinyASRArabic.repo
+            ? (TinyASR.revision, TinyASR.files)
+            : ("main", ["*.json", "*.safetensors", "*.jinja", "tokenizer.model"])
+    }
 
     /// The downloaded model, or nil when it is missing or incomplete. Works offline.
     public static func local(_ repo: String) async -> URL? {
+        let (revision, files) = contents(of: repo)
         guard
             let model = try? await makeClient().downloadSnapshot(
-                of: Repo.ID(rawValue: repo)!, matching: files, localFilesOnly: true),
-            isComplete(model)
+                of: Repo.ID(rawValue: repo)!, revision: revision, matching: files, localFilesOnly: true),
+            repo == SpeechModel.tinyASRArabic.repo ? TinyASR.isComplete(model) : isComplete(model)
         else { return nil }
         return model
     }
@@ -87,7 +96,9 @@ public enum ModelStore {
         _ repo: String,
         progress: @escaping @MainActor @Sendable (Progress) -> Void
     ) async throws -> URL {
-        try await makeClient().downloadSnapshot(of: Repo.ID(rawValue: repo)!, matching: files, progressHandler: progress)
+        let (revision, files) = contents(of: repo)
+        return try await makeClient().downloadSnapshot(
+            of: Repo.ID(rawValue: repo)!, revision: revision, matching: files, progressHandler: progress)
     }
 
     public static func delete(_ repo: String) throws {
@@ -99,7 +110,7 @@ public enum ModelStore {
         HubClient(cache: HubCache(cacheDirectory: cacheDirectory))
     }
 
-    /// True when config.json and every weight shard named by the index are present.
+    /// True when an MLX model's config.json and every weight shard named by the index are present.
     private static func isComplete(_ model: URL) -> Bool {
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: model.appending(path: "config.json").path) else { return false }

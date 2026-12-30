@@ -322,7 +322,7 @@ private struct ModelsPage: View {
         VStack(alignment: .leading, spacing: 16) {
             if noSpeech {
                 Label(
-                    "Download a speech model to start dictating. Cohere Transcribe 2 Nano is the smallest and fastest.",
+                    "Download a speech model to start dictating. \(SpeechModel.catalog[0].name) is the smallest.",
                     systemImage: "arrow.down.circle"
                 )
                 .padding(12)
@@ -500,14 +500,17 @@ private struct ModelsPage: View {
     private func progress(_ fraction: Double, of totalGB: Double) -> some View {
         VStack(alignment: .trailing, spacing: 2) {
             ProgressView(value: fraction).frame(width: 140)
-            Text("\(String(format: "%.1f", fraction * totalGB)) of \(gb(totalGB))")
+            Text(totalGB < 0.1
+                ? "\(String(format: "%.0f", fraction * totalGB * 1024)) of \(gb(totalGB))"
+                : "\(String(format: "%.1f", fraction * totalGB)) of \(gb(totalGB))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
+    /// The size in GB, or in MB when under 0.1 GB.
     private func gb(_ value: Double) -> String {
-        String(format: "%.1f GB", value)
+        value < 0.1 ? String(format: "%.0f MB", value * 1024) : String(format: "%.1f GB", value)
     }
 }
 
