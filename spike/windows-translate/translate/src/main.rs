@@ -42,7 +42,7 @@ mod run {
             let start = Instant::now();
             context.clear_kv_cache();
             let prompt = format!(
-                "<start_of_turn>user\nترجم من المصري للإنجليزي:\n{sentence}<end_of_turn>\n<start_of_turn>model\n"
+                "<bos><start_of_turn>user\nترجم من المصري للإنجليزي:\n{sentence}<end_of_turn>\n<start_of_turn>model\n"
             );
             let prompt = model.vocab().tokenize(prompt.as_bytes(), true, true);
             let mut batch = LlamaBatch::new(2048, 1);

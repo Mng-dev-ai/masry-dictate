@@ -46,7 +46,7 @@ rows = []
 lines = [l for l in open(sentences, encoding="utf-8").read().splitlines() if l][: int(count)]
 for i, line in enumerate(lines, 1):
     content = f"ترجم من المصري للإنجليزي:\n{line}"
-    prompt = f"<start_of_turn>user\n{content}<end_of_turn>\n<start_of_turn>model\n"
+    prompt = f"<bos><start_of_turn>user\n{content}<end_of_turn>\n<start_of_turn>model\n"
     if i == 1:
         print("template from GGUF:", repr(post("/apply-template", {"messages": [{"role": "user", "content": content}]})["prompt"]))
     t = time.time()

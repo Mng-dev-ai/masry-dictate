@@ -25,6 +25,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: 4b-q4
+            url: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf
+            sha: 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+            cache: true
+          - name: 4b-q8
+            url: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q8_0.gguf
+            sha: 4f9742a67c3443c2fedbccd4520dc63dd79fe5fa0e66b4c6ec17d930611111cf
+            cache: true
+          - name: 12b-q4
+            url: https://huggingface.co/mradermacher/Nile-Chat-12B-GGUF/resolve/dbcc74740d0ba27f7a739989df4ca7cbe89a33e2/Nile-Chat-12B.Q4_K_M.gguf
+            sha: 7549f79ffb42700740b0d39b1b4237d1663ca96e78872f3e56be701f328b3b89
+            cache: false
           - name: 4b-q5
             url: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q5_K_M.gguf
             sha: 63d51673d3b4a46975d8ccd415686bf439443888620ad1dfc0181423c30ce8ef
@@ -51,8 +63,8 @@ jobs:
           echo "${{ matrix.sha }} *model.gguf" | sha256sum -c
       - name: Measure, 4 threads
         run: |
-          python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt ${{ matrix.name }}-t4.json 25 -t 4
-          grep -iE 'AVX|loaded .*backend|system_info|repack' ${{ matrix.name }}-t4.json.log | head -20 || true
+          python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt ${{ matrix.name }}-t4.json 25 -t 4 -lv 4
+          grep -iE 'loaded CPU backend|buffer size' ${{ matrix.name }}-t4.json.log | head -20 || true
       - name: Measure, 2 threads
         if: always()
         run: python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt ${{ matrix.name }}-t2.json 5 -t 2
@@ -66,6 +78,7 @@ jobs:
           path: "*.json*"
 
   weights:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
