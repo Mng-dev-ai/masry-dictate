@@ -22,11 +22,15 @@ for key in sorted(a.keys() | b.keys()):
         print("DIFF", key, "| ours:", str(a.get(key))[:120], "| published:", str(b.get(key))[:120])
 
 
+def rows(tensor):
+    return tensor.data.reshape(-1, tensor.data.shape[-1])
+
+
 def error(tensor, reference):
     difference = total = 0.0
-    for i in range(0, len(reference.data), 8192):
-        x = dequantize(reference.data[i : i + 8192], reference.tensor_type).astype(np.float64)
-        y = dequantize(tensor.data[i : i + 8192], tensor.tensor_type).astype(np.float64)
+    for i in range(0, len(rows(reference)), 8192):
+        x = dequantize(rows(reference)[i : i + 8192], reference.tensor_type).astype(np.float64)
+        y = dequantize(rows(tensor)[i : i + 8192], tensor.tensor_type).astype(np.float64)
         difference += ((x - y) ** 2).sum()
         total += (x**2).sum()
     return (difference / total) ** 0.5

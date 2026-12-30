@@ -66,7 +66,7 @@ jobs:
         run: python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt ${{ matrix.name }}-t2.json 5 -t 2
       - name: Measure, no mmap
         if: always()
-        run: python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt ${{ matrix.name }}-nommap.json 5 -t 4 --no-mmap
+        run: python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt ${{ matrix.name }}-nommap.json 5 -t 4 --load-mode none
       - uses: actions/upload-artifact@v4
         if: always()
         with:
