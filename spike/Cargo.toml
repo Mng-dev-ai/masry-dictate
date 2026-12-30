@@ -1,0 +1,18 @@
+[package]
+name = "speech-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+llama = ["dep:llama-cpp-2"]
+shared = ["transcribe-cpp/shared"]
+
+[dependencies]
+transcribe-cpp = { version = "=0.6.0", default-features = false }
+llama-cpp-2 = { git = "https://github.com/utilityai/llama-cpp-rs", rev = "6edb00fcd64aae49e81687e9f1b3e8634a403e38", default-features = false, optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

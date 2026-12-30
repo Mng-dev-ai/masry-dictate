@@ -1,0 +1,192 @@
+name: Spike Windows speech
+
+on:
+  push:
+    branches: [spike/windows-speech]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-windows-speech
+  cancel-in-progress: true
+
+env:
+  # A fixed AVX2 floor instead of tuning to the build machine, and the static CRT.
+  TRANSCRIBE_CMAKE_ARGS: >-
+    -DGGML_NATIVE=OFF -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON
+    -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+  HF: https://huggingface.co
+
+jobs:
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Speak the sentences
+        env:
+          VOICE: https://huggingface.co/rhasspy/piper-voices/resolve/b35e8d70c72a6e090b48d2886a80bce91d8a9593/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy sox
+          pip install --quiet piper-tts==1.9.3
+          curl -fsSL -o voice.onnx "$VOICE" -o voice.onnx.json "$VOICE.json"
+          speak() {
+            piper -m voice.onnx --noise-scale 0 --noise-w-scale 0 -f raw.wav <<< "$2"
+            sox raw.wav -r 16000 -c 1 -b 16 "clips/$1.wav" gain -3 pad 0.3 0.5
+            echo "REFERENCE $1 $(soxi -D "clips/$1.wav") s | $2"
+          }
+          mkdir clips
+          speak school 'ذهب الولد إلى المدرسة في الصباح'
+          speak weather 'الجو جميل اليوم في مدينة القاهرة'
+          speak egyptian 'أنا عايز أروح السوق النهارده عشان أشتري خضار وفاكهة وبعدين هرجع البيت'
+          speak long 'سافرت الأسرة إلى الإسكندرية يوم الخميس الماضي، وقضت هناك ثلاثة أيام على شاطئ البحر. زار الأطفال المكتبة الكبيرة والقلعة القديمة، ثم أكلوا السمك في مطعم صغير قريب من الميناء، وعادوا إلى القاهرة مساء الأحد بالقطار.'
+          speak mixed 'عندي meeting الساعة عشرة مع الفريق، وبعدين لازم أبعت ال report على ال email قبل آخر اليوم'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clips
+          path: clips
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: spike
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - name: Build
+        run: time cargo build --release
+      - name: Size and imports
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
+          Get-ChildItem target\release\speech-spike.exe | Format-Table Name, Length
+          & $dumpbin /dependents target\release\speech-spike.exe
+          Compress-Archive target\release\speech-spike.exe target\spike.zip
+          Get-ChildItem target\spike.zip | Format-Table Name, Length
+          Get-ChildItem -Recurse target\release\build -Filter CMakeCache.txt | Select-String 'GGML_(NATIVE|AVX|FMA|F16C|BMI|OPENMP)|RUNTIME_LIBRARY' | ForEach-Object Line
+      - uses: actions/upload-artifact@v7
+        with:
+          name: speech-spike
+          path: |
+            spike/target/release/speech-spike.exe
+            spike/Cargo.lock
+
+  transcribe-cpp:
+    needs: [clips, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        model: 
+          - { repo: cohere-transcribe-2.0-nano-gguf, rev: e964315c3683c5c767418452ccce0819f455ac11, file: cohere-transcribe-2.0-nano-Q8_0.gguf }
+          - { repo: cohere-transcribe-2.0-gguf, rev: c5ee570b152bafdede71a08da15a10526d889209, file: cohere-transcribe-2.0-Q8_0.gguf }
+          - { repo: cohere-transcribe-arabic-07-2026-gguf, rev: 11a54d6895f94cce78d0ece142b8e552e7822539, file: cohere-transcribe-arabic-07-2026-Q8_0.gguf }
+          - { repo: cohere-transcribe-2.0-nano-gguf, rev: e964315c3683c5c767418452ccce0819f455ac11, file: cohere-transcribe-2.0-nano-Q4_K_M.gguf }
+          - { repo: cohere-transcribe-2.0-gguf, rev: c5ee570b152bafdede71a08da15a10526d889209, file: cohere-transcribe-2.0-Q4_K_M.gguf }
+          - { repo: cohere-transcribe-arabic-07-2026-gguf, rev: 11a54d6895f94cce78d0ece142b8e552e7822539, file: cohere-transcribe-arabic-07-2026-Q4_K_M.gguf }
+        include:
+          - os: windows-11-arm
+            model: { repo: cohere-transcribe-2.0-nano-gguf, rev: e964315c3683c5c767418452ccce0819f455ac11, file: cohere-transcribe-2.0-nano-Q8_0.gguf }
+          - os: windows-11-arm
+            model: { repo: cohere-transcribe-2.0-gguf, rev: c5ee570b152bafdede71a08da15a10526d889209, file: cohere-transcribe-2.0-Q8_0.gguf }
+          - os: windows-11-arm
+            model: { repo: cohere-transcribe-arabic-07-2026-gguf, rev: 11a54d6895f94cce78d0ece142b8e552e7822539, file: cohere-transcribe-arabic-07-2026-Q8_0.gguf }
+    name: ${{ matrix.os }} ${{ matrix.model.file }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: clips, path: clips }
+      - uses: actions/download-artifact@v8
+        with: { name: speech-spike, path: exe }
+      - uses: actions/cache@v5
+        with:
+          path: ${{ matrix.model.file }}
+          key: ${{ matrix.model.rev }}-${{ matrix.model.file }}
+          enableCrossOsArchive: true
+      - run: |
+          file=${{ matrix.model.file }}
+          [ -f $file ] || curl -fsSL --retry 3 -o $file $HF/handy-computer/${{ matrix.model.repo }}/resolve/${{ matrix.model.rev }}/$file
+          sha256sum $file
+      - shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
+          (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
+      - name: 4 threads
+        run: $(find exe -name '*.exe') ${{ matrix.model.file }} 4 5 clips/*.wav
+      - name: 2 threads
+        if: matrix.os == 'windows-latest'
+        run: $(find exe -name '*.exe') ${{ matrix.model.file }} 2 1 clips/*.wav
+
+  llama-cpp:
+    needs: clips
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - { repo: cohere-transcribe-2.0-nano-GGUF, rev: b136349f147af4160b079e667e00601eda37a4a8, name: cohere-transcribe-2.0-nano }
+          - { repo: cohere-transcribe-2.0-GGUF, rev: b26fe47af11efd31155c56ae45299a56840fcfb8, name: cohere-transcribe-2.0 }
+    name: llama.cpp ${{ matrix.model.name }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: clips, path: clips }
+      - run: |
+          curl -fsSL -o llama.zip https://github.com/ggml-org/llama.cpp/releases/download/b13842/llama-b13842-bin-win-cpu-x64.zip
+          unzip -q llama.zip -d llama
+          ls -l llama
+          for file in ${{ matrix.model.name }}-Q8_0.gguf mmproj-${{ matrix.model.name }}-Q8_0.gguf; do
+            curl -fsSL --retry 3 -o $file $HF/ggml-org/${{ matrix.model.repo }}/resolve/${{ matrix.model.rev }}/$file
+            sha256sum $file
+          done
+      - name: Transcribe
+        run: |
+          python spike/llama_server.py llama/llama-server.exe ${{ matrix.model.name }}-Q8_0.gguf mmproj-${{ matrix.model.name }}-Q8_0.gguf clips/*.wav
+          grep -iE 'system_info|load_backend|encode|error' llama-server.log | head -20 || true
+      - name: The Arabic model, which llama.cpp has no graph for
+        if: matrix.model.name == 'cohere-transcribe-2.0-nano'
+        run: |
+          curl -fsSL -o arabic.gguf $HF/handy-computer/cohere-transcribe-arabic-07-2026-gguf/resolve/11a54d6895f94cce78d0ece142b8e552e7822539/cohere-transcribe-arabic-07-2026-Q4_K_M.gguf
+          python spike/llama_server.py llama/llama-server.exe arabic.gguf mmproj-${{ matrix.model.name }}-Q8_0.gguf --expect-failure
+
+  # Can transcribe.cpp and llama.cpp, each with its own ggml, live in one exe?
+  with-llama:
+    needs: clips
+    strategy:
+      fail-fast: false
+      matrix:
+        features: ["llama", "llama,shared"]
+    name: linked with llama.cpp (${{ matrix.features }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: spike
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: clips, path: clips }
+      - run: rustup toolchain install
+      - name: Build
+        run: cargo build --release --features "${{ matrix.features }}"
+      - name: Run
+        run: |
+          curl -fsSL -o nano.gguf $HF/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf
+          find target/release -name '*.dll' | xargs -r ls -l
+          for dir in $(find target/release/build -name '*.dll' -printf '%h\n' | sort -u); do PATH="$PWD/$dir:$PATH"; done
+          ls -l target/release/speech-spike.exe
+          target/release/speech-spike.exe nano.gguf 4 1 ../clips/*.wav
