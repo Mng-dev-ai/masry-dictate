@@ -99,11 +99,11 @@ def send_key(vk=0, scan=0, flags=0):
     check(user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)))
 
 
-def type_text(text):
+def type_text(text, delay=0.01):
     for character in text:
         send_key(scan=ord(character), flags=KEYEVENTF_UNICODE)
         send_key(scan=ord(character), flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)
-        time.sleep(0.01)
+        time.sleep(delay)
 
 
 def press_with_control(letter):
@@ -111,6 +111,21 @@ def press_with_control(letter):
     send_key(ord(letter))
     send_key(ord(letter), flags=KEYEVENTF_KEYUP)
     send_key(VK_CONTROL, flags=KEYEVENTF_KEYUP)
+    time.sleep(1)
+
+
+def press_control_v(with_scan_codes, delay):
+    keys = [(VK_CONTROL, 0), (ord("V"), 0), (ord("V"), KEYEVENTF_KEYUP), (VK_CONTROL, KEYEVENTF_KEYUP)]
+    events = (INPUT * 4)(*(
+        INPUT(type=1, union=INPUTUNION(ki=KEYBDINPUT(
+            vk, user32.MapVirtualKeyW(vk, 0) if with_scan_codes else 0, flags, 0, 0)))
+        for vk, flags in keys))
+    if delay:
+        for event in events:
+            check(user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)))
+            time.sleep(delay)
+    else:
+        check(user32.SendInput(4, events, ctypes.sizeof(INPUT)))
     time.sleep(1)
 
 
@@ -231,6 +246,22 @@ def desktop(output, *command):
     press_with_control("C")
     text = get_clipboard()
     print("read back:", repr(text), "matches:", text.strip() == TYPED + PASTED)
+
+    editor = next(w for w in windows_of(notepad) if window_class(w) in ("Edit", "RichEditD2DPT"))
+    for with_scan_codes in (False, True):
+        for delay in (0, 0.05):
+            for attempt in range(3):
+                label = f"[scan={with_scan_codes} delay={delay} #{attempt} نص]"
+                set_clipboard(label)
+                press_control_v(with_scan_codes, delay)
+                buffer = ctypes.create_unicode_buffer(4096)
+                user32.SendMessageW(editor, WM_GETTEXT, 4096, buffer)
+                print("paste", label, "arrived:", label in buffer.value)
+    type_text("|slow ", 0.05)
+    type_text("مرحبا|", 0.05)
+    time.sleep(1)
+    user32.SendMessageW(editor, WM_GETTEXT, 4096, buffer)
+    print("typed again with 50 ms gaps:", repr(buffer.value[-16:]))
 
     screenshot = ImageGrab.grab()
     screenshot.save(output)
