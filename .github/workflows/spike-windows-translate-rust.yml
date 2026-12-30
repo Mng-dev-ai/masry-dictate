@@ -1,0 +1,96 @@
+name: Spike windows translate rust
+on:
+  push:
+    branches: [spike/windows-translate]
+    paths: [spike/windows-translate/translate/**, .github/workflows/spike-windows-translate-rust.yml]
+permissions:
+  contents: read
+env:
+  LLAMA_TAG: b13842
+  LLAMA_COMMIT: 627e27c65c9c6aa9f737683cecba7d93dff4b99b
+  LLAMA_RS_COMMIT: 6edb00fcd64aae49e81687e9f1b3e8634a403e38
+  X64_SHA: a6c9d4ab72451987e386e99ea1c44e8770eff8ae1593cbfd57e2b52ec0691a01
+  ARM64_SHA: 58402f7eb2f2d41374ec484c44fc3639dd8ff459cd7545ee18432ba3fd997660
+  Q4_URL: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf
+  Q4_SHA: 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+  PYTHONUTF8: "1"
+defaults:
+  run:
+    shell: bash
+jobs:
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin the crate and llama.cpp, regenerate bindings
+        run: |
+          cd spike/windows-translate
+          git clone -q --filter=blob:none https://github.com/utilityai/llama-cpp-rs
+          cd llama-cpp-rs
+          git checkout -q "$LLAMA_RS_COMMIT"
+          rm -rf llama-cpp-sys-2/llama.cpp
+          git -c core.longpaths=true clone -q --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp llama-cpp-sys-2/llama.cpp
+          test "$(git -C llama-cpp-sys-2/llama.cpp rev-parse HEAD)" = "$LLAMA_COMMIT"
+          export LIBCLANG_PATH="C:/Program Files/LLVM/bin"
+          time cargo run --bin generate-bindings
+          git diff --stat
+      - name: Baseline exe without llama.cpp
+        run: |
+          cd spike/windows-translate/translate
+          export CARGO_TARGET_DIR=D:/b
+          cargo build --release --no-default-features
+          ls -l /d/b/release/translate.exe
+      - name: Build
+        run: |
+          cd spike/windows-translate/translate
+          export CARGO_TARGET_DIR=D:/t
+          time cargo build --release
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp /d/t/release/translate.exe "$GITHUB_WORKSPACE/out/"
+      - name: Sizes and dependencies
+        run: |
+          7z a -mx=9 -m0=lzma2 with.7z out/translate.exe > /dev/null
+          7z a -mx=9 -m0=lzma2 without.7z D:/b/release/translate.exe > /dev/null
+          ls -l out/translate.exe with.7z without.7z
+          dumpbin=$(ls -d "/c/Program Files"*"/Microsoft Visual Studio/"*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe | tail -1)
+          MSYS_NO_PATHCONV=1 "$dumpbin" /dependents out/translate.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: translate-exe
+          path: out/translate.exe
+      - uses: actions/cache@v4
+        with:
+          path: model.gguf
+          key: gguf-9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+      - name: Translate
+        run: |
+          powershell -c "Get-CimInstance Win32_Processor | fl Name,NumberOfCores,NumberOfLogicalProcessors"
+          test -f model.gguf || curl -fsSL --retry 5 -o model.gguf "$Q4_URL"
+          echo "$Q4_SHA *model.gguf" | sha256sum -c
+          out/translate.exe model.gguf eval/sentences.txt 4 2>llama.log || { tail -40 llama.log; exit 1; }
+          grep -iE 'AVX|system_info|buffer size' llama.log || true
+
+  arm:
+    needs: rust
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: translate-exe
+      - name: Model
+        run: |
+          curl -fsSL --retry 5 -o model.gguf "$Q4_URL"
+          echo "$Q4_SHA *model.gguf" | sha256sum -c
+          powershell -c "Get-CimInstance Win32_Processor | fl Name,NumberOfCores; [Environment]::OSVersion.VersionString"
+      - name: x64 exe under emulation
+        run: ./translate.exe model.gguf eval/sentences.txt 4 2>llama.log || { tail -40 llama.log; exit 1; }
+      - name: Native arm64 llama.cpp
+        if: always()
+        run: |
+          curl -fsSL --retry 3 -o llama.zip "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/llama-$LLAMA_TAG-bin-win-cpu-arm64.zip"
+          echo "$ARM64_SHA *llama.zip" | sha256sum -c
+          7z x -ollama llama.zip > /dev/null
+          python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt arm64.json 25 -t 4
