@@ -382,8 +382,6 @@ class Desktop:
         require(code == 0, f"a second launch exited with {code}")
         window = wait_for(lambda: find_dialog(SETTINGS_TITLE), 10, "a second launch did not show Settings")
         wait_for(lambda: user32.GetForegroundWindow() == window, 5, "Settings did not come to the foreground")
-        # The first click may only change the tab; one on the open tab gives the strip the focus.
-        click(self.control(TABS), 25, 10)
         click(self.control(TABS), 25, 10)
         for _ in range(page):
             tap(VK_RIGHT)

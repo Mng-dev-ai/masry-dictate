@@ -8,6 +8,7 @@ use windows::Win32::UI::Controls::{
     ICC_PROGRESS_CLASS, ICC_TAB_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, NMHDR, TCIF_TEXT, TCITEMW,
     TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_INSERTITEMW, TCN_SELCHANGE,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateDialogParamW, DLGPROC, DestroyWindow, GetClientRect, HWND_TOP, ICON_BIG, ICON_SMALL, IDCANCEL, IMAGE_ICON,
     IsDialogMessageW, IsIconic, LR_DEFAULTSIZE, LR_SHARED, LoadImageW, MSG, PostMessageW, SW_RESTORE, SW_SHOW,
@@ -120,10 +121,13 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
             }
         }
         WM_NOTIFY if unsafe { &*(lparam.0 as *const NMHDR) }.code == TCN_SELCHANGE => {
-            let selected = send(control(window, TABS), TCM_GETCURSEL, 0, 0).0;
+            let tabs = control(window, TABS);
+            let selected = send(tabs, TCM_GETCURSEL, 0, 0).0;
             for (index, page) in PAGE_WINDOWS.get().into_iter().enumerate() {
                 set_visible(page, index as isize == selected);
             }
+            // A click on a tab leaves the focus in the page that is now hidden.
+            let _ = unsafe { SetFocus(Some(tabs)) };
         }
         WM_COMMAND if wparam.0 as i32 == IDCANCEL.0 => {
             let _ = unsafe { DestroyWindow(window) };
