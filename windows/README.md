@@ -14,18 +14,22 @@ its own version number.
 2. The installer isn't signed, so SmartScreen shows "Windows protected your PC". Click **More info**, then
    **Run anyway**. If Smart App Control is on, it blocks the installer and there is no way around it.
 3. Follow the installer. It installs for your user only and needs no administrator rights.
-4. On first start the app downloads the speech model (33 MB) and shows its Settings window. If the download fails, click
-   **Retry** there.
+4. On first start the app shows the **Models** tab of its Settings window. Click **Download** to get the speech model
+   (32 MB). If the download fails, **Retry** goes on from where it stopped.
 
 ## Use
 
 - **Dictate:** click into a text field, hold **Right Ctrl**, speak, and let go. An indicator at the bottom of the screen
   shows when it listens. Pressing another key while holding cancels, so shortcuts still work.
-- **Settings:** click the icon in the taskbar and choose **Settings…**, or start the app again.
-  - **General:** the dictation key (**Right Ctrl** or **Right Alt**), the microphone, start at login and the speech
-    model. If the microphone doesn't work, the link there opens Windows' microphone privacy settings.
+- **Menu:** click the icon in the taskbar. The first line says what the app is doing or needs. **Recent** has the last
+  five results; click one to copy it.
+- **Settings:** choose **Settings…** in the menu, or start the app again.
+  - **General:** the dictation key (**Right Ctrl** or **Right Alt**), the microphone and start at login.
+  - **Models:** download or delete the speech model.
   - **Dictionary:** words the speech model gets wrong, each with the spellings to replace. Matching is exact.
-  - **History:** every dictation, with search and copy. **Clear All** deletes them.
+  - **History:** every dictation by day, with search and copy. **Clear All** deletes them.
+  - **Permissions:** whether a microphone is connected and whether Windows lets desktop apps use it, with a button to the
+    Windows setting.
 
 If the app in front changed while the text was being recognized, the text is copied instead and the indicator says so.
 
@@ -51,8 +55,9 @@ login. Updating is installing a newer version over the old one; it keeps everyth
 ## What was tested
 
 Every change is tested by GitHub Actions, which installs the app on two virtual machines and drives it with injected keys
-and mouse clicks ([`e2e/run.py`](e2e/run.py)): dictation with both keys, the clipboard, the Settings window, updating and
-uninstalling. The microphone is a virtual audio cable that plays synthesized Arabic.
+and mouse clicks ([`e2e/run.py`](e2e/run.py)): downloading, resuming
+and deleting the model, dictation with both keys, the clipboard, the menu, the Settings window, a blocked microphone,
+updating and uninstalling. The microphone is a virtual audio cable that plays synthesized Arabic.
 
 | Machine | Notepad | Text pasted after letting go of the key, for a clip of 4.7 s |
 | --- | --- | --- |
@@ -64,7 +69,7 @@ above 100%.
 
 ## Left for later
 
-Translation, resuming a stopped download, dark mode, automatic updates, a native ARM64 build and code signing.
+Translation, more speech models, dark mode, automatic updates, a native ARM64 build and code signing.
 
 ## Build
 

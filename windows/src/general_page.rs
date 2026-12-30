@@ -1,46 +1,31 @@
 use std::cell::RefCell;
 
 use masry_dictate::keys::DictationKey;
-use masry_dictate::model::ModelStatus;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, NM_CLICK, NM_RETURN, NMHDR, PBM_SETPOS};
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BN_CLICKED, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CBN_CLOSEUP,
-    CBN_DROPDOWN, CBN_SELCHANGE, SW_SHOWNORMAL, WM_COMMAND, WM_INITDIALOG, WM_NOTIFY,
+    CBN_DROPDOWN, CBN_SELCHANGE, WM_COMMAND, WM_INITDIALOG,
 };
-use windows::core::{HSTRING, w};
+use windows::core::HSTRING;
 
-use crate::dialog::{control, send, set_text, set_visible, show_error};
+use crate::dialog::{control, send, show_error};
 use crate::recorder::Microphone;
-use crate::settings_window::WM_MODEL_CHANGED;
 use crate::{autostart, with_app};
 
 const KEY: i32 = 1101;
 const MICROPHONE: i32 = 1102;
-const PRIVACY_LINK: i32 = 1103;
-const START_AT_LOGIN: i32 = 1104;
-const MODEL_STATUS: i32 = 1105;
-const MODEL_PROGRESS: i32 = 1106;
-const RETRY: i32 = 1107;
+const START_AT_LOGIN: i32 = 1103;
 
 thread_local! {
     /// The endpoint IDs behind the rows of the microphone list; `None` is the default microphone.
     static MICROPHONE_IDS: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
 }
 
-pub unsafe extern "system" fn on_message(page: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> isize {
+pub unsafe extern "system" fn on_message(page: HWND, message: u32, wparam: WPARAM, _: LPARAM) -> isize {
     match message {
         WM_INITDIALOG => fill(page),
-        WM_MODEL_CHANGED => show_model(page),
         WM_COMMAND => on_command(page, (wparam.0 & 0xFFFF) as i32, (wparam.0 >> 16) as u32),
-        WM_NOTIFY => {
-            let header = unsafe { &*(lparam.0 as *const NMHDR) };
-            if header.idFrom == PRIVACY_LINK as usize && matches!(header.code, NM_CLICK | NM_RETURN) {
-                let settings = w!("ms-settings:privacy-microphone");
-                unsafe { ShellExecuteW(Some(page), w!("open"), settings, None, None, SW_SHOWNORMAL) };
-            }
-        }
         _ => return 0,
     }
     1
@@ -59,9 +44,6 @@ fn on_command(page: HWND, id: i32, notification: u32) {
             }
             show_start_at_login(page);
         }
-        (RETRY, BN_CLICKED) => {
-            with_app(|app| app.retry());
-        }
         _ => {}
     }
 }
@@ -76,7 +58,6 @@ fn fill(page: HWND) {
     }
     fill_microphones(page);
     show_start_at_login(page);
-    show_model(page);
 }
 
 /// Lists the default microphone, the active ones, and the stored one even while it isn't connected.
@@ -125,18 +106,6 @@ fn change(page: HWND, body: impl FnOnce(&mut crate::app::App) -> Option<Result<(
 fn show_start_at_login(page: HWND) {
     let state = if autostart::is_enabled() { BST_CHECKED } else { BST_UNCHECKED };
     send(control(page, START_AT_LOGIN), BM_SETCHECK, state.0 as usize, 0);
-}
-
-fn show_model(page: HWND) {
-    let model = with_app(|app| (app.model().clone(), app.model_status(), app.can_retry()));
-    let Some((model, status, can_retry)) = model else { return };
-    set_text(control(page, MODEL_STATUS), &status);
-    let progress = control(page, MODEL_PROGRESS);
-    if let ModelStatus::Downloading { percent } = model {
-        send(progress, PBM_SETPOS, percent.into(), 0);
-    }
-    set_visible(progress, matches!(model, ModelStatus::Downloading { .. }));
-    set_visible(control(page, RETRY), can_retry);
 }
 
 fn add_row(list: HWND, text: &str) {

@@ -182,9 +182,9 @@ pub struct Flow {
 }
 
 impl Flow {
-    pub fn new(key: DictationKey) -> Self {
+    pub fn new(key: DictationKey, model: ModelStatus) -> Self {
         Self {
-            model: ModelStatus::Loading,
+            model,
             last_error: None,
             key,
             key_is_down: false,
@@ -228,29 +228,20 @@ impl Flow {
             .then_some(Indicator::Transcribing)
     }
 
-    /// The status line of the menu and the tray tooltip.
-    pub fn status(&self) -> String {
-        match &self.model {
-            ModelStatus::Ready if self.recording.is_some() => "Listening…".to_string(),
-            ModelStatus::Ready if !self.jobs.is_empty() => Indicator::Transcribing.text(),
-            _ => self.model_status(),
-        }
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
     }
 
-    pub fn model_status(&self) -> String {
-        match &self.model {
-            ModelStatus::Downloading { percent } => Notice::Downloading { percent: *percent }.text(),
-            ModelStatus::DownloadFailed(message) | ModelStatus::LoadFailed(message) => message.clone(),
-            ModelStatus::Loading => Notice::Loading.text(),
-            ModelStatus::Ready => "Ready".to_string(),
-        }
+    /// Whether a recording waits for its result or its delivery.
+    pub fn has_pending_work(&self) -> bool {
+        !self.jobs.is_empty()
     }
 
     pub fn press(&mut self, now: Instant) -> Vec<Action> {
         self.key_is_down = true;
         let not_ready = match self.model {
             ModelStatus::Downloading { percent } => Some(Notice::Downloading { percent }),
-            ModelStatus::DownloadFailed(_) => Some(Notice::NoModel),
+            ModelStatus::Missing { .. } => Some(Notice::NoModel),
             ModelStatus::Loading => Some(Notice::Loading),
             ModelStatus::LoadFailed(_) => Some(Notice::LoadFailed),
             ModelStatus::Ready => None,
@@ -431,7 +422,7 @@ impl Flow {
         }
     }
 
-    fn show(&mut self, notice: Notice, now: Instant) {
+    pub fn show(&mut self, notice: Notice, now: Instant) {
         let until = now + notice.duration();
         self.notice = Some((notice, until));
     }
@@ -460,9 +451,7 @@ mod tests {
     const WINDOW: isize = 1;
 
     fn flow() -> Flow {
-        let mut flow = Flow::new(DictationKey::RightControl);
-        flow.model = ModelStatus::Ready;
-        flow
+        Flow::new(DictationKey::RightControl, ModelStatus::Ready)
     }
 
     fn target(foreground: isize) -> Target {

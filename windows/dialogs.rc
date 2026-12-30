@@ -3,13 +3,16 @@
 
 // The numbers match the constants in settings_window.rs and the page files.
 
-100 DIALOGEX 0, 0, 440, 292
+100 DIALOGEX 0, 0, 440, 312
 STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "Masry Dictate Settings"
 FONT 9, "Segoe UI"
 BEGIN
     CONTROL "", 1000, WC_TABCONTROL, WS_TABSTOP | WS_CLIPSIBLINGS, 7, 7, 426, 278
+    LTEXT "", 1001, 10, 294, 210, 10
+    PUSHBUTTON "", 1002, 224, 291, 80, 14, WS_TABSTOP | NOT WS_VISIBLE
+    RTEXT "", 1003, 330, 294, 100, 10
 END
 
 101 DIALOGEX 0, 0, 418, 258
@@ -17,17 +20,13 @@ STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Segoe UI"
 BEGIN
-    LTEXT "&Dictation key:", -1, 10, 14, 84, 10
-    COMBOBOX 1101, 98, 12, 130, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Hold it while you speak, then let go.", -1, 236, 14, 172, 10
-    LTEXT "&Microphone:", -1, 10, 38, 84, 10
-    COMBOBOX 1102, 98, 36, 310, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    CONTROL "<a>Open the microphone privacy settings of Windows</a>", 1103, WC_LINK, WS_TABSTOP, 98, 56, 310, 10
-    AUTOCHECKBOX "&Start at login", 1104, 98, 80, 200, 12, WS_TABSTOP
-    LTEXT "Speech model:", -1, 10, 106, 84, 10
-    LTEXT "", 1105, 98, 106, 310, 30, SS_NOPREFIX
-    CONTROL "", 1106, PROGRESS_CLASS, NOT WS_VISIBLE, 98, 122, 310, 8
-    PUSHBUTTON "&Retry", 1107, 98, 140, 56, 14, WS_TABSTOP | NOT WS_VISIBLE
+    LTEXT "Hold the dictation key and speak Egyptian Arabic. Release to type the text at the cursor.", -1, 10, 10, 398, 10
+    LTEXT "Dictation &key:", -1, 10, 32, 84, 10
+    COMBOBOX 1101, 98, 30, 130, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Hold to record. Pressing another key while holding cancels.", -1, 98, 47, 310, 10
+    LTEXT "&Microphone:", -1, 10, 70, 84, 10
+    COMBOBOX 1102, 98, 68, 310, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Start at login", 1103, 98, 92, 200, 12, WS_TABSTOP
 END
 
 102 DIALOGEX 0, 0, 418, 258
@@ -72,4 +71,46 @@ BEGIN
     CONTROL "Dictations", 1304, WC_LISTVIEW, LVS_REPORT | LVS_OWNERDATA | LVS_OWNERDRAWFIXED | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 10, 32, 398, 126
     CONTROL "", 1305, "RICHEDIT50W", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_BORDER | WS_TABSTOP, 10, 166, 398, 66
     PUSHBUTTON "&Copy", 1306, 10, 238, 60, 14, WS_TABSTOP
+    LTEXT "", 1307, 78, 241, 330, 10, SS_NOPREFIX
+END
+
+104 DIALOGEX 0, 0, 418, 258
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", 1401, 10, 10, 398, 10, SS_NOPREFIX
+    LTEXT "Download a speech model to start dictating. TinyASR Arabic is the smallest.", 1402, 10, 26, 398, 10, NOT WS_VISIBLE
+    LTEXT "Speech (pick one)", -1, 10, 46, 398, 10
+    LTEXT "Models are stored on this PC only.", -1, 10, 238, 398, 10
+END
+
+105 DIALOGEX 0, 0, 418, 258
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Masry Dictate needs the microphone. Nothing leaves this PC.", -1, 10, 10, 398, 10
+    LTEXT "Microphone:", -1, 10, 32, 84, 10
+    LTEXT "", 1502, 98, 32, 310, 10
+    LTEXT "Access:", -1, 10, 48, 84, 10
+    LTEXT "", 1501, 98, 48, 310, 10
+    LTEXT "To record your voice while you hold the dictation key. Windows has a switch for all desktop apps together.", -1, 98, 62, 310, 20
+    PUSHBUTTON "Open microphone &settings", 1503, 98, 86, 110, 14, WS_TABSTOP
+    LTEXT "No other permission is needed. While an app that runs as administrator is in front, Windows hides the keyboard from Masry Dictate, so you can't dictate into it.", -1, 10, 116, 398, 20
+END
+
+// A row of the Models page.
+106 DIALOGEX 0, 0, 398, 72
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 9, "Segoe UI"
+BEGIN
+    RADIOBUTTON "", 1411, 0, 0, 240, 12, WS_TABSTOP
+    RTEXT "", 1413, 244, 2, 150, 10
+    LTEXT "", 1412, 12, 14, 386, 10, SS_NOPREFIX
+    LTEXT "", 1414, 12, 26, 386, 20, SS_NOPREFIX
+    CONTROL "", 1415, PROGRESS_CLASS, NOT WS_VISIBLE, 12, 32, 382, 8
+    PUSHBUTTON "", 1416, 12, 50, 60, 14, WS_TABSTOP | NOT WS_VISIBLE
+    PUSHBUTTON "De&lete", 1417, 334, 50, 60, 14, WS_TABSTOP | NOT WS_VISIBLE
 END

@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import wave
 import winreg
@@ -41,7 +42,15 @@ PARAGRAPH = " ".join([
     "قال لي إن الفريق هينقل المشروع على .NET السنة الجاية، وإن الاجتماع الجديد يوم الأحد الساعة 10:30 (مش 11).",
     "سألته: وهنعمل إيه في الكود القديم المكتوب بلغة C++؟ رد وقال إننا هنسيبه زي ما هو لحد ما نخلص.",
 ])
-SEEDED_HISTORY = [GREETING, MIXED, PARAGRAPH]
+SEEDED_HISTORY = [
+    ("2026-12-01T09:00:00Z", GREETING), ("2026-12-02T09:00:00Z", MIXED), ("2026-12-02T10:00:00Z", PARAGRAPH),
+]
+# The rows of the History list with only these: a heading for each day, and the newest first.
+SEEDED_ROWS, PARAGRAPH_ROW, MIXED_ROW = 5, 1, 2
+MODEL = MODELS / "ar.tzf"
+MODEL_SHA256 = "9d7104277ee5cb5e6e2b66ad135ea1eea841ea43b1eb4108227e1ad47bcfaf41"
+PARTIAL_MODEL = MODELS / "ar.tzf.gz.part"
+MODEL_DOWNLOAD_SIZE = 31_288_180 + 1_936_861
 CLIPBOARD_TEXT = "نص المستخدم user text"
 CLIPBOARD_HTML = (
     b"Version:0.9\r\nStartHTML:00000071\r\nEndHTML:00000126\r\nStartFragment:00000071\r\nEndFragment:00000126\r\n"
@@ -54,12 +63,17 @@ MENU_CLASS = "#32768"
 DIALOG_CLASS = "#32770"
 SETTINGS_TITLE = "Masry Dictate Settings"
 CLEAR_TITLE = "Clear all history?"
-GENERAL, DICTIONARY_PAGE, HISTORY_PAGE = range(3)
+GENERAL, MODELS_PAGE, DICTIONARY_PAGE, HISTORY_PAGE, PERMISSIONS = range(5)
 TABS = 1000
-KEY_LIST, MICROPHONE_LIST, START_AT_LOGIN = 1101, 1102, 1104
+KEY_LIST, MICROPHONE_LIST, START_AT_LOGIN = 1101, 1102, 1103
 WORD_LIST, NEW_WORD, WORD_FIELD, SAVE_WORD, SPELLING_FIELD = 1201, 1202, 1203, 1207, 1210
-SEARCH_FIELD, CLEAR_HISTORY, HISTORY_LIST, FULL_TEXT, COPY_TEXT = 1301, 1303, 1304, 1305, 1306
+SEARCH_FIELD, HISTORY_COUNT, CLEAR_HISTORY, HISTORY_LIST, FULL_TEXT, COPY_TEXT = range(1301, 1307)
+MODEL_NAME, MODEL_STATE, MODEL_ACTION, DELETE_MODEL = 1411, 1413, 1416, 1417
+MICROPHONE_ACCESS, MICROPHONE_CONNECTION = 1501, 1502
+MODEL_MISSING = "Speech model needed"
 OK_BUTTON = 1
+# The switch "Let desktop apps access your microphone" of the Windows settings.
+CONSENT_KEY = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 # An ARM runner shows the full-screen privacy page of a first sign-in and a prompt to install WSL.
 INTERRUPTING_PROGRAMS = ["WWAHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe", "wsl.exe"]
@@ -131,6 +145,9 @@ user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 user32.IsWindowEnabled.argtypes = [wintypes.HWND]
 user32.GetMenuItemCount.argtypes = [wintypes.HMENU]
 user32.GetMenuStringW.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+user32.GetSubMenu.argtypes = [wintypes.HMENU, ctypes.c_int]
+user32.GetSubMenu.restype = wintypes.HMENU
+user32.GetMenuItemRect.argtypes = [wintypes.HWND, wintypes.HMENU, wintypes.UINT, ctypes.POINTER(wintypes.RECT)]
 user32.OpenClipboard.argtypes = [wintypes.HWND]
 user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
 user32.SetClipboardData.restype = wintypes.HANDLE
@@ -199,8 +216,12 @@ def click(window, x=None, y=None):
     """Clicks at an offset from the window's corner, or in its middle."""
     area = wintypes.RECT()
     check(user32.GetWindowRect(window, ctypes.byref(area)))
-    user32.SetCursorPos(area.left + x if x else (area.left + area.right) // 2,
-                        area.top + y if y else (area.top + area.bottom) // 2)
+    click_point(area.left + x if x else (area.left + area.right) // 2,
+                area.top + y if y else (area.top + area.bottom) // 2)
+
+
+def click_point(x, y):
+    user32.SetCursorPos(x, y)
     time.sleep(0.1)
     user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
     user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
@@ -287,6 +308,33 @@ def get_clipboard():
         user32.CloseClipboard()
 
 
+def copied_text():
+    return (get_clipboard() or {}).get(CF_UNICODETEXT, b"").decode("utf-16-le").partition("\0")[0]
+
+
+def menu_titles(menu):
+    """The titles of the menu's items, without the characters that set their direction."""
+    titles = []
+    for position in range(user32.GetMenuItemCount(menu)):
+        buffer = ctypes.create_unicode_buffer(256)
+        user32.GetMenuStringW(menu, position, buffer, 256, MF_BYPOSITION)
+        titles.append(buffer.value.strip("\u202b\u202c"))
+    return titles
+
+
+def click_menu_item(menu, position):
+    area = wintypes.RECT()
+    check(user32.GetMenuItemRect(None, menu, position, ctypes.byref(area)))
+    click_point((area.left + area.right) // 2, (area.top + area.bottom) // 2)
+
+
+def size_of(file):
+    try:
+        return file.stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
 def history():
     return [json.loads(line) for line in HISTORY.read_text("utf-8").splitlines()] if HISTORY.exists() else []
 
@@ -338,6 +386,7 @@ class Desktop:
         self.notepad = None
         self.editor = None
         self.key = VK_RCONTROL
+        self.app = None
 
     def screenshot(self, name):
         ImageGrab.grab().save(self.output / f"{name}.png")
@@ -350,6 +399,9 @@ class Desktop:
     def launch(self, seconds, *arguments):
         """Starts the app, waits until it is ready and returns the statuses it went through."""
         subprocess.Popen([EXE, *arguments])
+        return self.wait_until_ready(seconds)
+
+    def wait_until_ready(self, seconds):
         statuses = []
 
         def ready():
@@ -395,8 +447,13 @@ class Desktop:
         self.click(TABS, 25, 10)
         for _ in range(page):
             tap(VK_RIGHT)
-        first = {GENERAL: KEY_LIST, DICTIONARY_PAGE: WORD_LIST, HISTORY_PAGE: HISTORY_LIST}[page]
-        wait_for(lambda: user32.IsWindowVisible(self.control(first)), 5, f"tab {page} did not open")
+        self.wait_for_page(page)
+
+    def wait_for_page(self, page):
+        shown = {GENERAL: KEY_LIST, MODELS_PAGE: MODEL_NAME, DICTIONARY_PAGE: WORD_LIST, HISTORY_PAGE: HISTORY_LIST,
+                 PERMISSIONS: MICROPHONE_ACCESS}[page]
+        wait_for(lambda: find_dialog(SETTINGS_TITLE) and user32.IsWindowVisible(self.control(shown)), 10,
+                 f"Settings did not show tab {page}")
         time.sleep(0.3)
 
     def close_settings(self):
@@ -473,8 +530,8 @@ class Desktop:
         DATA.mkdir(parents=True, exist_ok=True)
         SETTINGS.write_text(json.dumps({"dictionary": DICTIONARY}, ensure_ascii=False), "utf-8")
         with HISTORY.open("w", encoding="utf-8", newline="\n") as file:
-            for day, text in enumerate(SEEDED_HISTORY, 1):
-                entry = {"id": f"00000000-0000-4000-8000-00000000000{day}", "date": f"2026-12-0{day}T09:00:00Z",
+            for number, (date, text) in enumerate(SEEDED_HISTORY):
+                entry = {"id": f"00000000-0000-4000-8000-00000000000{number}", "date": date,
                          "output": text, "transcript": text, "language": None,
                          "speech": "TelegramMessenger/TinyASR", "translator": None}
                 file.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -482,11 +539,8 @@ class Desktop:
         require(EXE.exists() and SHORTCUT.exists(), "the program or its shortcut is missing")
         passed("silent install", f"{EXE} and {SHORTCUT} exist")
 
-        started = time.monotonic()
-        statuses = self.launch(300)
-        require(any(s.startswith("Downloading") for s in statuses), "the app did not download the model")
-        passed("first launch", f"ready after {time.monotonic() - started:.1f} s, having downloaded the model")
-        require(find_dialog(SETTINGS_TITLE), "a launch without --login did not show Settings")
+        self.first_launch()
+        self.resume_download()
         self.close_settings()
         self.open_settings(GENERAL)
         require(running() == 1 and status() == "Ready", f"{running()} processes run, status {status()!r}")
@@ -496,7 +550,10 @@ class Desktop:
         self.dictate()
         self.interrupt()
         self.correct()
-        self.open_menu("Right Ctrl")
+        self.check_menu("Right Ctrl")
+        self.copy_recent()
+        self.delete_model()
+        self.block_microphone()
         self.add_word()
         self.search_history()
         self.clear_history()
@@ -507,8 +564,52 @@ class Desktop:
         self.update()
         self.uninstall()
 
+    def first_launch(self):
+        self.app = subprocess.Popen([EXE])
+        self.wait_for_page(MODELS_PAGE)
+        time.sleep(2)
+        action = control_text(self.control(MODEL_ACTION))
+        require((status(), action) == (MODEL_MISSING, "&Download"), f"status {status()!r}, button {action!r}")
+        require(not MODELS.exists(), "the app downloaded something without being asked to")
+        self.screenshot("settings-models-missing")
+        passed("first launch", f"Settings opened on Models, status {status()!r}, and nothing was downloaded")
+
+    def resume_download(self):
+        """Kills the app in the middle of the download, and downloads again."""
+        clicking = threading.Thread(target=self.click, args=[MODEL_ACTION])
+        clicking.start()
+        deadline = time.monotonic() + 60
+        while size_of(PARTIAL_MODEL) < 1_000_000 and not MODEL.exists():
+            require(time.monotonic() < deadline, "the download did not start within 60 s")
+        self.app.kill()
+        self.app.wait()
+        clicking.join()
+        kept = size_of(PARTIAL_MODEL)
+        require(kept and not MODEL.exists(), f"the app was killed too late: {kept} bytes kept")
+
+        subprocess.Popen([EXE])
+        self.wait_for_page(MODELS_PAGE)
+        require(status() == MODEL_MISSING and size_of(PARTIAL_MODEL) == kept, "the relaunch changed the partial file")
+        clicking = threading.Thread(target=self.click, args=[MODEL_ACTION])
+        clicking.start()
+        statuses = self.wait_until_ready(120)
+        clicking.join()
+        percents = [int(s.split()[-1].rstrip("%")) for s in statuses if s.startswith("Downloading")]
+        first = next((percent for percent in percents if percent), None)
+        kept_percent = kept * 100 // MODEL_DOWNLOAD_SIZE
+        require(first is None or first >= kept_percent, f"the download started at {first}%, not at {kept_percent}%")
+        sha256 = hashlib.sha256(MODEL.read_bytes()).hexdigest()
+        require(sha256 == MODEL_SHA256, f"the model's SHA-256 is {sha256}")
+        require(not list(MODELS.glob("*.part")), "a partial file remains")
+        passed("resumed download", f"killed with {kept} bytes ({kept_percent}%) kept, the next launch kept them and "
+                                   f"went on with {percents}% to a model with the right hash")
+
     def screenshot_settings(self):
         self.screenshot("settings-general")
+        self.open_settings(MODELS_PAGE)
+        state = control_text(self.control(MODEL_STATE))
+        require(state == "In use", f"the model's state is {state!r}")
+        self.screenshot("settings-models")
         self.open_settings(DICTIONARY_PAGE)
         words = sorted(DICTIONARY)
         for name, word in {"net": ".NET", "arabic": "أحمد"}.items():
@@ -517,12 +618,16 @@ class Desktop:
             require(shown == (word, DICTIONARY[word][0]), f"the Dictionary form holds {shown}")
             self.screenshot(f"settings-dictionary-{name}")
         self.open_settings(HISTORY_PAGE)
-        require(self.rows(HISTORY_LIST) == len(SEEDED_HISTORY), f"History lists {self.rows(HISTORY_LIST)} entries")
-        for row, (name, text) in enumerate({"paragraph": PARAGRAPH, "mixed": MIXED}.items()):
+        require(self.rows(HISTORY_LIST) == SEEDED_ROWS, f"History has {self.rows(HISTORY_LIST)} rows")
+        for name, row, text in [("paragraph", PARAGRAPH_ROW, PARAGRAPH), ("mixed", MIXED_ROW, MIXED)]:
             self.select_row(HISTORY_LIST, row)
             shown = control_text(self.control(FULL_TEXT))
             require(shown == text, f"History shows {shown!r}")
             self.screenshot(f"settings-history-{name}")
+        self.open_settings(PERMISSIONS)
+        shown = control_text(self.control(MICROPHONE_ACCESS)), control_text(self.control(MICROPHONE_CONNECTION))
+        require(shown == ("Allowed", "Connected"), f"Permissions shows {shown}")
+        self.screenshot("settings-permissions")
         self.close_settings()
         passed("Settings screenshots", "every tab opened with the seeded entries")
 
@@ -562,22 +667,104 @@ class Desktop:
         require(SCHOOL_HEARD in entry["transcript"] and SCHOOL_CORRECTED in entry["output"], f"History holds {entry}")
         passed("dictionary", f"heard {entry['transcript']!r}, pasted {entry['output']!r}")
 
-    def open_menu(self, key):
+    def open_menu(self):
         user32.SetCursorPos(700, 600)
         user32.PostMessageW(find_window(MAIN_CLASS), WM_TRAY, 0, WM_CONTEXTMENU)
         window = wait_for(lambda: find_window(MENU_CLASS, visible=True), 5, "the tray menu did not open")
         time.sleep(0.5)
-        menu = user32.SendMessageW(window, MN_GETHMENU, 0, None)
-        items = []
-        for position in range(user32.GetMenuItemCount(menu)):
-            buffer = ctypes.create_unicode_buffer(256)
-            user32.GetMenuStringW(menu, position, buffer, 256, MF_BYPOSITION)
-            items.append(buffer.value)
+        return user32.SendMessageW(window, MN_GETHMENU, 0, None)
+
+    def open_recent(self):
+        """Opens the tray menu and its Recent submenu, and returns the latter."""
+        menu = self.open_menu()
+        position = menu_titles(menu).index("Recent")
+        click_menu_item(menu, position)
+        time.sleep(0.7)
+        return user32.GetSubMenu(menu, position)
+
+    def check_menu(self, key):
+        items = menu_titles(self.open_menu())
         self.screenshot(f"tray-menu-{key.lower().replace(' ', '-')}")
         tap(VK_ESCAPE)
         wait_for(lambda: not find_window(MENU_CLASS, visible=True), 5, "Escape did not close the tray menu")
-        require(items == ["Ready", f"Hold {key} and speak", "", "Settings…", "Quit"], f"the menu shows {items}")
+        require(items == ["Ready", f"Hold {key} and speak", "", "Recent", "", "Settings…", "Quit"],
+                f"the menu shows {items}")
         passed("tray menu", f"{items}")
+
+    def copy_recent(self):
+        newest = [entry["output"] for entry in reversed(history())][:5]
+        set_clipboard({CF_UNICODETEXT: "\0".encode("utf-16-le")})
+        recent = self.open_recent()
+        titles = menu_titles(recent)
+        self.screenshot("tray-menu-recent")
+        require(titles[0] == "Click to copy" and titles[-2:] == ["", "Show History…"], f"Recent shows {titles}")
+        require(len(titles) == len(newest) + 3 and all(
+            output.startswith(title.rstrip("…")) for title, output in zip(titles[1:], newest)
+        ), f"Recent shows {titles}")
+        click_menu_item(recent, 1)
+        wait_for(lambda: copied_text() == newest[0], 5, "the last dictation was not copied")
+        require(indicator() == "Copied", f"the indicator says {indicator()!r}")
+        passed("Recent", f"lists {len(newest)} results, and a click copied {copied_text()!r}")
+
+        recent = self.open_recent()
+        click_menu_item(recent, len(titles) - 1)
+        self.wait_for_page(HISTORY_PAGE)
+        self.close_settings()
+        passed("Show History…", "opened Settings on History")
+
+    def delete_model(self):
+        self.open_settings(MODELS_PAGE)
+        self.click(DELETE_MODEL)
+        wait_for(lambda: status() == MODEL_MISSING, 10, "the app did not say that the model is missing")
+        left = [file.name for file in MODELS.iterdir()]
+        require(not left, f"Models still holds {left}")
+        self.screenshot("settings-models-deleted")
+        self.close_settings()
+
+        send_key(self.key, True)
+        try:
+            wait_for(lambda: indicator() == "No speech model — see Settings", 5, "the indicator did not say so")
+        finally:
+            send_key(self.key, False)
+        menu = self.open_menu()
+        titles = menu_titles(menu)
+        require(titles[0] == MODEL_MISSING, f"the menu shows {titles}")
+        click_menu_item(menu, 0)
+        self.wait_for_page(MODELS_PAGE)
+        passed("Delete model", f"no file is left, the menu says {titles[0]!r}, and a click on it opened Models")
+
+        self.click(MODEL_ACTION)
+        statuses = self.wait_until_ready(120)
+        require(MODEL.exists(), "the model was not downloaded")
+        self.close_settings()
+        passed("Download again", f"ready after {statuses}")
+
+    def block_microphone(self):
+        """Turns off the switch that lets desktop apps use the microphone, and on again."""
+        self.open_settings(PERMISSIONS)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CONSENT_KEY) as key:
+            winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Deny")
+            try:
+                access = self.control(MICROPHONE_ACCESS)
+                wait_for(lambda: control_text(access) == "Not allowed", 5, "Permissions did not say Not allowed")
+                self.screenshot("settings-permissions-blocked")
+                self.close_settings()
+                blocked = status()
+                send_key(self.key, True)
+                time.sleep(1.5)
+                notice = indicator()
+                self.screenshot("indicator-blocked")
+                send_key(self.key, False)
+            finally:
+                winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Allow")
+        print(f"blocked: status {blocked!r}, indicator {notice!r}", flush=True)
+        require(blocked == "Microphone access needed", f"the status is {blocked!r}")
+        require(notice and notice.startswith("Microphone blocked"), f"the indicator says {notice!r}")
+        self.open_settings(PERMISSIONS)
+        wait_for(lambda: control_text(self.control(MICROPHONE_ACCESS)) == "Allowed", 5,
+                 "Permissions did not say Allowed again")
+        self.close_settings()
+        passed("blocked microphone", f"status {blocked!r}, indicator {notice!r}, and Allowed again after it")
 
     def add_word(self):
         self.open_settings(DICTIONARY_PAGE)
@@ -598,19 +785,21 @@ class Desktop:
         self.open_settings(HISTORY_PAGE)
         self.click(SEARCH_FIELD)
         type_text(GREETING_TYPED)
-        wait_for(lambda: self.rows(HISTORY_LIST) == 1, 5, "the search did not leave one entry")
-        self.select_row(HISTORY_LIST, 0)
+        wait_for(lambda: control_text(self.control(HISTORY_COUNT)).startswith("1 of"), 5,
+                 "the search did not leave one entry")
+        # Below the heading of its day.
+        self.select_row(HISTORY_LIST, 1)
         self.screenshot("settings-history-search")
         self.click(COPY_TEXT)
-        copied = get_clipboard()[CF_UNICODETEXT].decode("utf-16-le").partition("\0")[0]
+        copied = copied_text()
         require(copied == GREETING, f"Copy put {copied!r} on the clipboard")
         self.close_settings()
         passed("history search and Copy", f"{GREETING_TYPED!r} found {copied!r}, copied exactly")
 
     def clear_history(self):
         self.open_settings(HISTORY_PAGE)
-        before = self.rows(HISTORY_LIST)
-        require(before == len(history()) > 0, f"History lists {before} entries, the file has {len(history())}")
+        before = control_text(self.control(HISTORY_COUNT))
+        require(before == f"{len(history())} dictations", f"History says {before!r}, the file has {len(history())}")
         self.click(CLEAR_HISTORY)
         question = wait_for(lambda: find_dialog(CLEAR_TITLE), 5, "Clear All did not ask")
         self.screenshot("settings-history-clear")
@@ -618,7 +807,7 @@ class Desktop:
         wait_for(lambda: self.rows(HISTORY_LIST) == 0, 5, "the list was not emptied")
         require(not history(), f"the file still holds {history()}")
         self.close_settings()
-        passed("Clear All", f"{before} entries are gone from the list and the file")
+        passed("Clear All", f"{before} are gone from the list and the file")
 
     def use_right_alt(self):
         self.open_settings(GENERAL)
@@ -627,7 +816,7 @@ class Desktop:
         self.key = VK_RMENU
         received, seconds = self.dictate_into_notepad("school", SCHOOL_CORRECTED)
         passed("Right Alt dictation", f"Notepad received {received!r} {seconds:.2f} s after key-up")
-        self.open_menu("Right Alt")
+        self.check_menu("Right Alt")
 
     def choose_microphone(self):
         self.open_settings(GENERAL)

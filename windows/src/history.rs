@@ -9,11 +9,16 @@ use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
+use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
+
+use crate::model::CATALOG;
 
 /// ISO 8601 in UTC, as the Mac app writes it.
 const DATE_FORMAT: StaticFormatDescription = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
-const SPEECH_MODEL: &str = "TelegramMessenger/TinyASR";
+const ARABIC: &str = "Egyptian Arabic";
+/// How many characters of an output its preview shows.
+const PREVIEW_LENGTH: usize = 60;
 
 /// One delivered dictation, a line of the history file in the Mac app's format.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -36,7 +41,7 @@ impl HistoryEntry {
             output,
             transcript,
             language: None,
-            speech: SPEECH_MODEL.to_string(),
+            speech: CATALOG[0].repo.to_string(),
             translator: None,
         }
     }
@@ -44,6 +49,25 @@ impl HistoryEntry {
     /// The key-up time in UTC, unless the line was edited into something else.
     pub fn key_up(&self) -> Option<PrimitiveDateTime> {
         PrimitiveDateTime::parse(&self.date, DATE_FORMAT).ok()
+    }
+
+    /// The language and the models by their short names.
+    pub fn origin(&self) -> String {
+        let models: Vec<&str> = [Some(&self.speech), self.translator.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|repo| repo.rsplit('/').next().unwrap_or(repo))
+            .collect();
+        format!("{} · {}", self.language.as_deref().unwrap_or(ARABIC), models.join(" + "))
+    }
+
+    /// The start of the output on one line.
+    pub fn preview(&self) -> String {
+        let line = self.output.split_whitespace().collect::<Vec<_>>().join(" ");
+        match line.grapheme_indices(true).nth(PREVIEW_LENGTH) {
+            Some((end, _)) => format!("{}…", &line[..end]),
+            None => line,
+        }
     }
 }
 
@@ -126,7 +150,7 @@ mod tests {
         let entries = load(&file);
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].output, "أهلا");
-        assert_eq!(entries[0].speech, SPEECH_MODEL);
+        assert_eq!(entries[0].speech, CATALOG[0].repo);
 
         let written: Value = serde_json::from_str(fs::read_to_string(&file).unwrap().lines().last().unwrap()).unwrap();
         let mut keys: Vec<_> = written.as_object().unwrap().keys().collect();

@@ -1,3 +1,4 @@
+use masry_dictate::history::HistoryEntry;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
@@ -5,11 +6,16 @@ use windows::Win32::UI::Shell::{
     NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR,
-    LoadImageW, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow,
-    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON, HMENU, IMAGE_ICON,
+    LR_DEFAULTCOLOR, LoadImageW, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON, SM_CYSMICON,
+    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
+    WM_CONTEXTMENU, WM_NULL,
 };
-use windows::core::{HSTRING, PCWSTR, Result};
+use windows::core::{HSTRING, PCWSTR, Result, w};
+
+use crate::dialog::is_right_to_left;
+use crate::settings_window::Page;
+use crate::status::Status;
 
 /// The tray icon's messages; the low word of LPARAM is what happened to it.
 pub const WM_TRAY: u32 = WM_APP + 1;
@@ -17,25 +23,35 @@ const ICON_ID: u32 = 1;
 pub const ICON_RESOURCE: PCWSTR = PCWSTR(1 as _);
 const ERROR_LENGTH: usize = 60;
 
-const RETRY: usize = 1;
+const STATUS: usize = 1;
 const COPY_ERROR: usize = 2;
-const SETTINGS: usize = 3;
-const QUIT: usize = 4;
+const HISTORY: usize = 3;
+const SETTINGS: usize = 4;
+const QUIT: usize = 5;
+/// The first of the recent results.
+const RECENT: usize = 10;
+/// Around a menu title, they set its direction.
+const RIGHT_TO_LEFT_EMBEDDING: char = '\u{202B}';
+const POP_DIRECTION: char = '\u{202C}';
 
 pub enum Command {
-    Retry,
+    /// Copy the output of this one of the recent entries.
+    CopyRecent(usize),
     CopyError,
-    Settings,
+    /// Open Settings, on the given page or the one shown last.
+    Settings(Option<Page>),
     Quit,
 }
 
 /// What the menu shows.
 pub struct MenuState {
-    pub status: String,
-    /// The model isn't there after a failure; clicking the status tries again.
-    pub can_retry: bool,
+    pub status: Status,
     pub key_hint: Option<String>,
+    /// Newest first.
+    pub recent: Vec<HistoryEntry>,
     pub last_error: Option<String>,
+    /// Why the last history entry wasn't saved.
+    pub history_error: Option<String>,
 }
 
 pub struct Tray {
@@ -100,29 +116,39 @@ pub fn opens_menu(lparam: LPARAM) -> bool {
 /// Shows the menu at the pointer until something is chosen or it is dismissed. Messages are dispatched meanwhile.
 pub fn show_menu(window: HWND, state: &MenuState) -> Option<Command> {
     let chosen = unsafe {
-        let menu = CreatePopupMenu().ok()?;
-        let add = |command: usize, title: &str| {
-            let flags = if command == 0 { MF_STRING | MF_GRAYED } else { MF_STRING };
-            let _ = AppendMenuW(menu, flags, command, &HSTRING::from(title.replace('&', "&&")));
-        };
-        let separate = || {
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        };
-        if state.can_retry {
-            add(RETRY, &format!("{} — click to try again", state.status));
+        // Destroyed with the menu.
+        let recent = CreatePopupMenu().ok()?;
+        if state.recent.is_empty() {
+            add(recent, 0, "Nothing yet");
         } else {
-            add(0, &state.status);
+            add(recent, 0, "Click to copy");
         }
+        for (index, entry) in state.recent.iter().enumerate() {
+            let mut title = entry.preview();
+            if is_right_to_left(&title) {
+                title = format!("{RIGHT_TO_LEFT_EMBEDDING}{title}{POP_DIRECTION}");
+            }
+            add(recent, RECENT + index, &title);
+        }
+        separate(recent);
+        add(recent, HISTORY, "Show History…");
+
+        let menu = CreatePopupMenu().ok()?;
+        add(menu, if state.status.opens().is_some() { STATUS } else { 0 }, &state.status.text());
         if let Some(hint) = &state.key_hint {
-            add(0, hint);
+            add(menu, 0, hint);
         }
+        separate(menu);
+        let _ = AppendMenuW(menu, MF_POPUP, recent.0 as usize, w!("Recent"));
         if let Some(error) = &state.last_error {
-            separate();
-            add(COPY_ERROR, &format!("Last error: {}", error.chars().take(ERROR_LENGTH).collect::<String>()));
+            add(menu, COPY_ERROR, &format!("Last error: {}", error.chars().take(ERROR_LENGTH).collect::<String>()));
         }
-        separate();
-        add(SETTINGS, "Settings…");
-        add(QUIT, "Quit");
+        if let Some(error) = &state.history_error {
+            add(menu, HISTORY, &format!("History not saved: {error}"));
+        }
+        separate(menu);
+        add(menu, SETTINGS, "Settings…");
+        add(menu, QUIT, "Quit");
 
         let mut pointer = POINT::default();
         let _ = GetCursorPos(&mut pointer);
@@ -135,10 +161,22 @@ pub fn show_menu(window: HWND, state: &MenuState) -> Option<Command> {
         chosen.0 as usize
     };
     match chosen {
-        RETRY => Some(Command::Retry),
+        STATUS => Some(Command::Settings(state.status.opens())),
         COPY_ERROR => Some(Command::CopyError),
-        SETTINGS => Some(Command::Settings),
+        HISTORY => Some(Command::Settings(Some(Page::History))),
+        SETTINGS => Some(Command::Settings(None)),
         QUIT => Some(Command::Quit),
+        RECENT.. => Some(Command::CopyRecent(chosen - RECENT)),
         _ => None,
     }
+}
+
+/// Adds an item; one without a command is grey.
+fn add(menu: HMENU, command: usize, title: &str) {
+    let flags = if command == 0 { MF_STRING | MF_GRAYED } else { MF_STRING };
+    let _ = unsafe { AppendMenuW(menu, flags, command, &HSTRING::from(title.replace('&', "&&"))) };
+}
+
+fn separate(menu: HMENU) {
+    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, None) };
 }

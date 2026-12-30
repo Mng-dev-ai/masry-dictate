@@ -70,6 +70,17 @@ pub fn describe(info: &mut NMLVDISPINFOW, text: &str) {
     }
 }
 
+/// Draws a heading across both columns.
+pub fn draw_heading(row: &DRAWITEMSTRUCT, text: &str) {
+    unsafe {
+        FillRect(row.hDC, &row.rcItem, GetSysColorBrush(COLOR_3DFACE));
+        SetBkMode(row.hDC, TRANSPARENT);
+        SetTextColor(row.hDC, COLORREF(GetSysColor(COLOR_WINDOWTEXT)));
+    }
+    let area = RECT { left: row.rcItem.left + MARGIN, ..row.rcItem };
+    draw_text(row.hDC, text, area, DT_LEFT);
+}
+
 /// Draws a row whose columns each hold some texts, every text in its own direction.
 pub fn draw(row: &DRAWITEMSTRUCT, columns: [&[String]; 2]) {
     let (background, foreground) = if !unsafe { IsWindowEnabled(row.hwndItem) }.as_bool() {

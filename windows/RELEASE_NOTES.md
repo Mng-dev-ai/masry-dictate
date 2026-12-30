@@ -8,12 +8,15 @@ runs on your PC.
 1. Download `Masry.Dictate.Windows.beta.Setup.exe` below and open it.
 2. The installer isn't signed yet, so Windows shows "Windows protected your PC". Click **More info**, then
    **Run anyway**. If Smart App Control is on, it blocks the installer and offers no way around it.
-3. Follow the installer; it needs no administrator rights. The app then downloads its speech model (33 MB) once.
+3. Follow the installer; it needs no administrator rights. Then click **Download** in the window that
+   opens to get the speech model (32 MB).
 
 **What works**
 
 - Dictation into any app: click into a text field, hold **Right Ctrl** (or **Right Alt**), speak, and let go.
-- Settings, from the icon in the taskbar: the key, the microphone, start at login, your own dictionary and the history.
+- The icon in the taskbar: copy one of your last five results, or open Settings.
+- Settings: the key, the microphone, start at login, the speech model, your own dictionary, the history and the microphone
+  permission.
 - 64-bit Windows 10 and 11, and ARM PCs with Windows 11.
 
 **Known limits**

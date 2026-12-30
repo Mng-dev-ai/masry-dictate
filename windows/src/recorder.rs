@@ -17,10 +17,11 @@ use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ,
 };
+use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::Threading::{
     CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
-use windows::core::{Error, HSTRING, Result};
+use windows::core::{Error, HSTRING, PCWSTR, Result, w};
 
 use crate::events::{Event, Sender};
 
@@ -30,6 +31,26 @@ const SAMPLE_SIZE: u16 = size_of::<f32>() as u16;
 const BUFFER_DURATION: i64 = 2_000_000;
 /// A lost microphone may stop signalling packets, so the stream is also checked this often.
 const PACKET_TIMEOUT_MS: u32 = 500;
+
+/// Where Windows keeps its microphone privacy switches: the one for the PC, the user's and the user's for desktop apps.
+/// The keys aren't documented; one that is missing counts as allowed.
+const CONSENTS: [(HKEY, PCWSTR); 3] = [
+    (
+        HKEY_LOCAL_MACHINE,
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone"),
+    ),
+    (
+        HKEY_CURRENT_USER,
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone"),
+    ),
+    (
+        HKEY_CURRENT_USER,
+        w!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\NonPackaged"
+        ),
+    ),
+];
+const DENIED: PCWSTR = w!("Deny");
 
 /// An auto-reset event.
 struct Signal(HANDLE);
@@ -81,6 +102,28 @@ impl Microphone {
                 })
                 .collect()
         }
+    }
+}
+
+/// What stands between the app and recording.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct MicrophoneAccess {
+    /// A microphone is connected.
+    pub is_connected: bool,
+    /// The privacy settings of Windows let desktop apps use it.
+    pub is_allowed: bool,
+}
+
+impl MicrophoneAccess {
+    pub fn check() -> Self {
+        let is_denied = |(root, key)| {
+            let mut value = [0_u16; 8];
+            let mut size = size_of_val(&value) as u32;
+            let data = Some(value.as_mut_ptr().cast());
+            unsafe { RegGetValueW(root, key, w!("Value"), RRF_RT_REG_SZ, None, data, Some(&mut size)) }.is_ok()
+                && value.starts_with(unsafe { DENIED.as_wide() })
+        };
+        Self { is_connected: !Microphone::active().is_empty(), is_allowed: !CONSENTS.into_iter().any(is_denied) }
     }
 }
 

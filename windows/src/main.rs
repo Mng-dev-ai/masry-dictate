@@ -11,10 +11,14 @@ mod general_page;
 mod history_page;
 mod hook;
 mod keyboard;
+mod machine;
+mod models_page;
 mod overlay;
+mod permissions_page;
 mod recorder;
 mod rows;
 mod settings_window;
+mod status;
 mod tray;
 
 use std::cell::{Cell, RefCell};
@@ -23,6 +27,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
+use masry_dictate::model::ModelStatus;
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_TIMEOUT, GetLastError, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
 };
@@ -39,6 +44,7 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use crate::app::App;
 use crate::events::WM_EVENT;
+use crate::settings_window::Page;
 use crate::tray::{Command, WM_TRAY};
 
 const NAME: PCWSTR = w!("Masry Dictate");
@@ -132,9 +138,10 @@ fn run(at_login: bool) -> Result<()> {
             None,
         )?;
         let app = App::new(window)?;
+        let is_model_missing = matches!(app.model(), ModelStatus::Missing { .. });
         APP.set(Some(app));
         if !at_login {
-            settings_window::show();
+            settings_window::show(is_model_missing.then_some(Page::Models));
         }
 
         let mut message = MSG::default();
@@ -157,7 +164,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
             with_app(App::tick);
         }
         WM_TRAY if tray::opens_menu(lparam) => show_menu(window),
-        WM_SHOW_SETTINGS => settings_window::show(),
+        WM_SHOW_SETTINGS => settings_window::show(None),
         WM_DESTROY => {
             APP.set(None);
             unsafe { PostQuitMessage(0) };
@@ -173,13 +180,13 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
 fn show_menu(window: HWND) {
     let Some(state) = with_app(|app| app.menu_state()) else { return };
     match tray::show_menu(window, &state) {
-        Some(Command::Retry) => {
-            with_app(|app| app.retry());
+        Some(Command::CopyRecent(index)) => {
+            with_app(|app| app.copy_recent(&state.recent[index].output));
         }
         Some(Command::CopyError) => {
             with_app(|app| app.copy_last_error());
         }
-        Some(Command::Settings) => settings_window::show(),
+        Some(Command::Settings(page)) => settings_window::show(page),
         Some(Command::Quit) => {
             let _ = unsafe { DestroyWindow(window) };
         }
