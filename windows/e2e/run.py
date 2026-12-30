@@ -740,31 +740,43 @@ class Desktop:
         passed("Download again", f"ready after {statuses}")
 
     def block_microphone(self):
-        """Turns off the switch that lets desktop apps use the microphone, and on again."""
-        self.open_settings(PERMISSIONS)
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CONSENT_KEY) as key:
-            winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Deny")
+        """Diagnosis: which switches does Windows enforce?"""
+        parent = CONSENT_KEY.rpartition("\\")[0]
+        user, machine = winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE
+        for root, path in ((machine, parent), (user, parent), (user, CONSENT_KEY)):
             try:
-                access = self.control(MICROPHONE_ACCESS)
-                wait_for(lambda: control_text(access) == "Not allowed", 5, "Permissions did not say Not allowed")
-                self.screenshot("settings-permissions-blocked")
-                self.close_settings()
-                blocked = status()
-                send_key(self.key, True)
-                time.sleep(1.5)
-                notice = indicator()
-                self.screenshot("indicator-blocked")
-                send_key(self.key, False)
-            finally:
-                winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Allow")
-        print(f"blocked: status {blocked!r}, indicator {notice!r}", flush=True)
-        require(blocked == "Microphone access needed", f"the status is {blocked!r}")
-        require(notice and notice.startswith("Microphone blocked"), f"the indicator says {notice!r}")
-        self.open_settings(PERMISSIONS)
-        wait_for(lambda: control_text(self.control(MICROPHONE_ACCESS)) == "Allowed", 5,
-                 "Permissions did not say Allowed again")
-        self.close_settings()
-        passed("blocked microphone", f"status {blocked!r}, indicator {notice!r}, and Allowed again after it")
+                with winreg.OpenKey(root, path) as key:
+                    print("consent", path[-30:], winreg.QueryValueEx(key, "Value"), flush=True)
+            except OSError as error:
+                print("consent", path[-30:], error, flush=True)
+
+        def write(root, path, value):
+            with winreg.CreateKeyEx(root, path, 0, winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as key:
+                winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, value)
+
+        for name, keys, service in [
+            ("user", [(user, parent)], None), ("machine", [(machine, parent)], None),
+            ("desktop + camsvc", [(user, CONSENT_KEY)], "camsvc"),
+            ("user + camsvc", [(user, parent)], "camsvc"), ("machine + camsvc", [(machine, parent)], "camsvc"),
+            ("all + Audiosrv", [(user, CONSENT_KEY), (user, parent), (machine, parent)], "Audiosrv"),
+        ]:
+            for key in keys:
+                write(*key, "Deny")
+            if service:
+                command = f"Restart-Service {service} -Force; Get-Service {service}"
+                result = subprocess.run(["powershell", "-c", command], capture_output=True, text=True)
+                print(result.stdout.split()[-3:], result.stderr[:200], flush=True)
+            time.sleep(1)
+            focus(self.notepad, "Notepad")
+            send_key(self.key, True)
+            time.sleep(1.5)
+            notice = indicator()
+            send_key(self.key, False)
+            print("blocked by", name, ":", status(), "|", notice, flush=True)
+            for key in keys:
+                write(*key, "Allow")
+            time.sleep(3)
+        raise Failure("diagnosis done")
 
     def add_word(self):
         self.open_settings(DICTIONARY_PAGE)
