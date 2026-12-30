@@ -2,8 +2,8 @@ import ctypes
 import subprocess
 import sys
 import time
+import winsound
 from ctypes import wintypes
-from pathlib import Path
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -192,11 +192,11 @@ def session():
             print("  ", describe(window))
 
 
-def desktop(output):
+def desktop(output, *command):
     from PIL import ImageGrab
 
     session()
-    subprocess.Popen(["notepad.exe"])
+    subprocess.Popen(command)
     notepad = None
     deadline = time.time() + 30
     while notepad is None and time.time() < deadline:
@@ -229,6 +229,7 @@ def desktop(output):
     screenshot.save(output)
     print("screenshot:", screenshot.size, "extrema:", screenshot.getextrema(),
           "colours:", len(screenshot.getcolors(1 << 24)))
+    subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"])
 
 
 def hook_listen(seconds):
@@ -278,18 +279,16 @@ def audio_devices():
 
 
 def audio_record(clip, output):
-    import numpy
     import sounddevice
     import soundfile
 
     samples, rate = soundfile.read(clip, dtype="float32")
-    samples = numpy.concatenate([samples, numpy.zeros(rate, "float32")])
     wasapi = next(api for api in sounddevice.query_hostapis() if "WASAPI" in api["name"])
-    devices = {name: next(i for i in wasapi["devices"] if name in sounddevice.query_devices(i)["name"])
-               for name in ("CABLE Input", "CABLE Output")}
-    print("devices:", devices, "defaults:", wasapi["default_input_device"], wasapi["default_output_device"])
-    recording = sounddevice.playrec(
-        samples, rate, channels=1, device=(devices["CABLE Output"], devices["CABLE Input"]),
+    print("default playback:", sounddevice.query_devices(wasapi["default_output_device"])["name"])
+    print("default capture:", sounddevice.query_devices(wasapi["default_input_device"])["name"])
+    winsound.PlaySound(clip, winsound.SND_FILENAME | winsound.SND_ASYNC)
+    recording = sounddevice.rec(
+        len(samples) + rate, rate, channels=1, device=wasapi["default_input_device"],
         extra_settings=sounddevice.WasapiSettings(auto_convert=True), blocking=True)
     print("recorded", len(recording), "samples, peak", float(abs(recording).max()), "of", float(abs(samples).max()))
     soundfile.write(output, recording, rate, subtype="PCM_16")
@@ -300,7 +299,7 @@ if __name__ == "__main__":
     command, arguments = sys.argv[1], sys.argv[2:]
     match command:
         case "desktop":
-            desktop(Path(arguments[0]))
+            desktop(*arguments)
         case "hook":
             hook()
         case "hook-listen":

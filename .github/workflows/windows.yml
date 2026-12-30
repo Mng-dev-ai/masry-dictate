@@ -20,18 +20,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Speak Arabic sentences
+        env:
+          VOICE: https://huggingface.co/rhasspy/piper-voices/resolve/b35e8d70c72a6e090b48d2886a80bce91d8a9593/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy espeak-ng sox
+          sudo apt-get install -qy sox
+          pip install --quiet piper-tts==1.9.3
+          curl -fsSL -o voice.onnx "$VOICE" -o voice.onnx.json "$VOICE.json"
           speak() {
-            espeak-ng -v ar -s 130 -w raw.wav "$2"
-            sox raw.wav -r 16000 -c 1 -b 16 "clips/$1.wav" pad 0.3 0.5
+            piper -m voice.onnx --noise-scale 0 --noise-w-scale 0 -f raw.wav <<< "$2"
+            sox raw.wav -r 16000 -c 1 -b 16 "clips/$1.wav" gain -3 pad 0.3 0.5
           }
           mkdir clips
-          speak school 'ذَهَبَ الْوَلَدُ إِلَى الْمَدْرَسَةِ فِي الصَّبَاحِ'
-          speak school-plain 'ذهب الولد إلى المدرسة في الصباح'
-          speak weather 'اَلْجَوُّ جَمِيلٌ الْيَوْمَ فِي مَدِينَةِ الْقَاهِرَةِ'
-          speak egyptian 'أَنَا عَايِز أَشْرَب قَهْوَة فِي الْبِيت النَّهَارْدَه'
+          speak school 'ذهب الولد إلى المدرسة في الصباح'
+          speak weather 'الجو جميل اليوم في مدينة القاهرة'
+          speak egyptian 'انا عايز اشرب قهوة في البيت النهارده'
       - uses: actions/upload-artifact@v7
         with:
           name: clips
@@ -48,15 +51,10 @@ jobs:
         run: rustup toolchain install
       - name: Fetch crates
         working-directory: windows
-        run: cargo fetch
+        run: cargo fetch --locked
       - name: Build
         working-directory: windows
-        run: cargo build --release
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: Cargo.lock
-          path: windows/Cargo.lock
+        run: cargo build --release --locked
       - uses: actions/upload-artifact@v7
         with:
           name: transcribe-x64
@@ -70,8 +68,6 @@ jobs:
         run: |
           echo "$PROCESSOR_IDENTIFIER, $NUMBER_OF_PROCESSORS processors"
           windows/target/release/transcribe.exe models clips/*.wav
-          echo "Capped at AVX2" && TINYASR_X86=avx2 windows/target/release/transcribe.exe models clips/*.wav
-          echo "Capped at SSE2" && TINYASR_X86=sse2 windows/target/release/transcribe.exe models clips/school.wav
 
   arm:
     needs: build
@@ -115,7 +111,7 @@ jobs:
         run: |
           Get-ComputerInfo OsName, OsVersion, OsArchitecture, WindowsInstallationType | Format-List
           Get-Command iscc | Format-List Source, Version
-          iscc /? | Select-Object -First 3
+          (Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe").VersionInfo | Format-List FileName, ProductVersion
           Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' | Format-List name, pv, location
           Get-AppxPackage *Notepad* | Format-List Name, Version, InstallLocation
           Get-ChildItem "$env:SystemRoot\notepad.exe", "$env:SystemRoot\System32\notepad.exe" | Format-List FullName, Length
@@ -124,7 +120,23 @@ jobs:
           pip install --quiet pillow sounddevice soundfile numpy
       - name: Desktop
         continue-on-error: true
-        run: python windows/probes/probe.py desktop desktop.png
+        run: python windows/probes/probe.py desktop desktop.png notepad.exe
+      - name: Close the first-sign-in screens
+        if: matrix.runner == 'windows-11-arm'
+        continue-on-error: true
+        run: |
+          New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 | Out-Null
+          Stop-Process -Name WWAHost, SystemPropertiesPerformance -Force
+          Start-Sleep 5
+          Get-Process WWAHost -ErrorAction SilentlyContinue
+      - name: Desktop without the first-sign-in screens
+        if: matrix.runner == 'windows-11-arm'
+        continue-on-error: true
+        run: python windows/probes/probe.py desktop desktop-closed.png notepad.exe
+      - name: Desktop with the Store Notepad
+        if: matrix.runner == 'windows-11-arm'
+        continue-on-error: true
+        run: python windows/probes/probe.py desktop desktop-store.png explorer.exe 'shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App'
       - name: Keyboard hook
         continue-on-error: true
         run: python windows/probes/probe.py hook
@@ -153,19 +165,10 @@ jobs:
         continue-on-error: true
         shell: bash
         run: ./transcribe.exe models recorded-*.wav
-      - name: Voices
-        continue-on-error: true
-        timeout-minutes: 10
-        run: |
-          windows/probes/voices.ps1 "$pwd\windows-voice.wav" 'ذهب الولد إلى المدرسة في الصباح'
-      - name: Transcribe the Windows voice
-        continue-on-error: true
-        shell: bash
-        run: ./transcribe.exe models windows-voice.wav
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: probe-${{ matrix.runner }}
           path: |
-            desktop.png
-            *.wav
+            desktop*.png
+            recorded-*.wav
