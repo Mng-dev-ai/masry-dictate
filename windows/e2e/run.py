@@ -198,7 +198,9 @@ def set_clipboard(contents):
             kernel32.GlobalUnlock(memory)
             check(user32.SetClipboardData(clipboard_format, memory))
     finally:
+        before = user32.GetClipboardSequenceNumber()
         user32.CloseClipboard()
+        print("SEQUENCE before close", before, "after", user32.GetClipboardSequenceNumber())
 
 
 def get_clipboard():

@@ -120,6 +120,8 @@ pub fn replace(owner: HWND, text: &str) -> Result<Saved> {
     let clipboard = Clipboard::open(owner)?;
     let formats = clipboard.read();
     clipboard.write_text(text)?;
+    // Closing the clipboard after a write changes its sequence number once more.
+    drop(clipboard);
     Ok(Saved { formats, sequence: unsafe { GetClipboardSequenceNumber() } })
 }
 
