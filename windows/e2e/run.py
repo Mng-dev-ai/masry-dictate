@@ -61,6 +61,8 @@ WORD_LIST, NEW_WORD, WORD_FIELD, SAVE_WORD, SPELLING_FIELD = 1201, 1202, 1203, 1
 SEARCH_FIELD, CLEAR_HISTORY, HISTORY_LIST, FULL_TEXT, COPY_TEXT = 1301, 1303, 1304, 1305, 1306
 OK_BUTTON = 1
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+# The full-screen privacy page of a first sign-in, which an ARM runner shows.
+SIGN_IN_PROGRAMS = ["WWAHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe"]
 MISSING_MICROPHONE = "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"
 WM_CLOSE = 0x0010
 WM_GETTEXT = 0x000D
@@ -298,6 +300,21 @@ def find_dialog(title):
                  if class_of(w) == DIALOG_CLASS and text_of(w) == title and user32.IsWindowVisible(w)), None)
 
 
+def focus(window, name):
+    def focused():
+        if user32.GetForegroundWindow() != window:
+            tap(VK_ESCAPE)
+            user32.SetForegroundWindow(window)
+            time.sleep(0.5)
+        return user32.GetForegroundWindow() == window
+
+    wait_for(focused, 10, f"{name} did not come to the foreground")
+
+
+def visible_windows():
+    return [(class_of(w), text_of(w)) for w in windows_of() if user32.IsWindowVisible(w) and text_of(w)]
+
+
 def start_at_login_command():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
@@ -349,24 +366,13 @@ class Desktop:
         subprocess.Popen(["notepad.exe"])
         self.notepad = wait_for(lambda: find_window("Notepad", visible=True), 30, "Notepad did not open")
         self.editor = next(w for w in windows_of(self.notepad) if class_of(w) == "Edit")
-        self.focus_notepad()
-
-    def focus_notepad(self):
-        def focused():
-            if user32.GetForegroundWindow() != self.notepad:
-                tap(VK_ESCAPE)
-                user32.SetForegroundWindow(self.notepad)
-                time.sleep(0.5)
-            return user32.GetForegroundWindow() == self.notepad
-
-        wait_for(focused, 10, "Notepad did not come to the foreground")
 
     def notepad_text(self):
         return control_text(self.editor)
 
     def dictate_into_notepad(self, clip, expected, during=lambda: None):
         """Dictates the clip and returns what Notepad received and how long after key-up."""
-        self.focus_notepad()
+        focus(self.notepad, "Notepad")
         before = self.notepad_text()
         self.hold_and_play(clip, during)
         released = time.monotonic()
@@ -381,7 +387,7 @@ class Desktop:
         code = subprocess.run([EXE], timeout=15).returncode
         require(code == 0, f"a second launch exited with {code}")
         window = wait_for(lambda: find_dialog(SETTINGS_TITLE), 10, "a second launch did not show Settings")
-        wait_for(lambda: user32.GetForegroundWindow() == window, 5, "Settings did not come to the foreground")
+        focus(window, "Settings")
         click(self.control(TABS), 25, 10)
         for _ in range(page):
             tap(VK_RIGHT)
@@ -453,6 +459,8 @@ class Desktop:
         self.screenshot("indicator-listening")
 
     def run(self):
+        for program in SIGN_IN_PROGRAMS:
+            subprocess.run(["taskkill", "/F", "/IM", program], capture_output=True)
         DATA.mkdir(parents=True, exist_ok=True)
         SETTINGS.write_text(json.dumps({"dictionary": DICTIONARY}, ensure_ascii=False), "utf-8")
         with HISTORY.open("w", encoding="utf-8", newline="\n") as file:
@@ -532,7 +540,7 @@ class Desktop:
             tap(VK_F24)
             wait_for(lambda: indicator() == "Cancelled", 1, "the indicator did not say Cancelled")
 
-        self.focus_notepad()
+        focus(self.notepad, "Notepad")
         self.hold_and_play("weather", press_another_key)
         time.sleep(3)
         after = self.notepad_text(), len(history())
@@ -630,7 +638,7 @@ class Desktop:
         require(not find_dialog(SETTINGS_TITLE), "a launch with --login showed Settings")
         passed("silent launch", "with --login the app was ready without showing Settings")
 
-        self.focus_notepad()
+        focus(self.notepad, "Notepad")
         before = self.notepad_text(), len(history())
         send_key(self.key, True)
         try:
@@ -699,6 +707,7 @@ def main():
         desktop.run()
     except Exception as error:
         desktop.screenshot("failure")
+        print(f"foreground {text_of(user32.GetForegroundWindow())!r}, visible windows {visible_windows()}")
         print(f"status {status()!r}, indicator {indicator()!r}, history {history()}")
         sys.exit(f"FAIL {error}")
 

@@ -1,8 +1,9 @@
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    COLOR_3DFACE, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, DRAW_TEXT_FORMAT, DT_CALCRECT,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, DrawTextW, FillRect,
-    GetSysColor, GetSysColorBrush, HDC, InvalidateRect, SetBkMode, SetTextColor, TRANSPARENT,
+    COLOR_3DFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT,
+    DRAW_TEXT_FORMAT, DT_CALCRECT, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE,
+    DT_VCENTER, DrawTextW, FillRect, GetSysColor, GetSysColorBrush, HDC, InvalidateRect, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT, LIST_VIEW_ITEM_STATE_FLAGS, LVCF_TEXT, LVCF_WIDTH, LVCOLUMNW, LVIF_TEXT, LVIR_LABEL, LVIS_FOCUSED,
@@ -10,7 +11,7 @@ use windows::Win32::UI::Controls::{
     LVM_SETCOLUMNWIDTH, LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVNI_SELECTED, LVSCW_AUTOSIZE_USEHEADER, NMLVDISPINFOW,
     ODS_SELECTED,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::{HSTRING, PWSTR};
 
@@ -71,7 +72,9 @@ pub fn describe(info: &mut NMLVDISPINFOW, text: &str) {
 
 /// Draws a row whose columns each hold some texts, every text in its own direction.
 pub fn draw(row: &DRAWITEMSTRUCT, columns: [&[String]; 2]) {
-    let (background, foreground) = if row.itemState.0 & ODS_SELECTED.0 == 0 {
+    let (background, foreground) = if !unsafe { IsWindowEnabled(row.hwndItem) }.as_bool() {
+        (COLOR_3DFACE, COLOR_GRAYTEXT)
+    } else if row.itemState.0 & ODS_SELECTED.0 == 0 {
         (COLOR_WINDOW, COLOR_WINDOWTEXT)
     } else if unsafe { GetFocus() } == row.hwndItem {
         (COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT)
