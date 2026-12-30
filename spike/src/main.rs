@@ -68,6 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let backend = llama_cpp_2::llama_backend::LlamaBackend::init()?;
         println!("llama.cpp in the same process, mmap supported: {}", backend.supports_mmap());
     }
+    transcribe_cpp::init_backends_default()?;
     let start = Instant::now();
     let model = Model::load(&args[0])?;
     let mut session = model.session_with(&SessionOptions { n_threads: threads, ..Default::default() })?;

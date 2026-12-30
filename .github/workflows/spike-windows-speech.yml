@@ -127,6 +127,12 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: $(find exe -name '*.exe') ${{ matrix.model.file }} 2 1 clips/*.wav
 
+      - name: Weights copied instead of memory-mapped
+        if: matrix.os == 'windows-latest'
+        env:
+          TRANSCRIBE_NO_MMAP: "1"
+        run: $(find exe -name '*.exe') ${{ matrix.model.file }} 4 1 clips/short.wav clips/long.wav
+
   llama-cpp:
     needs: clips
     strategy:
@@ -171,10 +177,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        features: ["llama", "llama,shared"]
-    name: linked with llama.cpp (${{ matrix.features }})
+        features: ["llama", "llama,shared", "dynamic-backends"]
+    name: linking (${{ matrix.features }})
     env:
-      LLAMA_STATIC_CRT: "1"
+      CMAKE_MSVC_RUNTIME_LIBRARY: MultiThreaded
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -191,7 +197,7 @@ jobs:
       - name: Run
         run: |
           curl -fsSL -o nano.gguf $HF/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf
-          find target/release -name '*.dll' | xargs -r ls -l
+          find target/release/build -path '*/out/bin/*' -name '*.dll' | xargs -r ls -l
           for dir in $(find target/release/build -name '*.dll' -printf '%h\n' | sort -u); do PATH="$PWD/$dir:$PATH"; done
           ls -l target/release/speech-spike.exe
           target/release/speech-spike.exe nano.gguf 4 1 ../clips/*.wav

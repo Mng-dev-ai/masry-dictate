@@ -7,6 +7,7 @@ publish = false
 [features]
 llama = ["dep:llama-cpp-2"]
 shared = ["transcribe-cpp/shared"]
+dynamic-backends = ["transcribe-cpp/dynamic-backends"]
 
 [dependencies]
 transcribe-cpp = { version = "=0.6.0", default-features = false }
