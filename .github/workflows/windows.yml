@@ -110,17 +110,14 @@ jobs:
         continue-on-error: true
         run: |
           Get-ComputerInfo OsName, OsVersion, OsArchitecture, WindowsInstallationType | Format-List
-          Get-Command iscc | Format-List Source, Version
-          (Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe").VersionInfo | Format-List FileName, ProductVersion
+          Get-Command iscc | Format-List Source
+          Get-ItemProperty HKLM:\SOFTWARE\*\Microsoft\Windows\CurrentVersion\Uninstall\Inno*, HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno* | Format-List DisplayName, DisplayVersion, InstallLocation
           Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' | Format-List name, pv, location
           Get-AppxPackage *Notepad* | Format-List Name, Version, InstallLocation
           Get-ChildItem "$env:SystemRoot\notepad.exe", "$env:SystemRoot\System32\notepad.exe" | Format-List FullName, Length
           whoami /groups | Select-String 'Label|INTERACTIVE|Administrators'
           python -VV
           pip install --quiet pillow sounddevice soundfile numpy
-      - name: Desktop
-        continue-on-error: true
-        run: python windows/probes/probe.py desktop desktop.png notepad.exe
       - name: Close the first-sign-in screens
         if: matrix.runner == 'windows-11-arm'
         continue-on-error: true
@@ -129,10 +126,9 @@ jobs:
           Stop-Process -Name WWAHost, SystemPropertiesPerformance -Force
           Start-Sleep 5
           Get-Process WWAHost -ErrorAction SilentlyContinue
-      - name: Desktop without the first-sign-in screens
-        if: matrix.runner == 'windows-11-arm'
+      - name: Desktop
         continue-on-error: true
-        run: python windows/probes/probe.py desktop desktop-closed.png notepad.exe
+        run: python windows/probes/probe.py desktop desktop.png notepad.exe
       - name: Desktop with the Store Notepad
         if: matrix.runner == 'windows-11-arm'
         continue-on-error: true

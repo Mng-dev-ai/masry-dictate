@@ -16,6 +16,7 @@ KEYEVENTF_EXTENDEDKEY = 1
 KEYEVENTF_KEYUP = 2
 KEYEVENTF_UNICODE = 4
 VK_CONTROL = 0x11
+VK_ESCAPE = 0x1B
 VK_RCONTROL = 0xA3
 WM_GETTEXT = 0x000D
 WM_TIMER = 0x0113
@@ -206,10 +207,16 @@ def desktop(output, *command):
         sys.exit("Notepad window not found")
     time.sleep(3)
     print("notepad:", describe(notepad))
+    send_key(VK_ESCAPE)
+    send_key(VK_ESCAPE, flags=KEYEVENTF_KEYUP)
+    time.sleep(1)
     print("SetForegroundWindow:", user32.SetForegroundWindow(notepad))
     time.sleep(1)
-    print("foreground:", describe(user32.GetForegroundWindow()), "is notepad:",
-          user32.GetForegroundWindow() == notepad)
+    foreground = user32.GetForegroundWindow()
+    print("foreground:", describe(foreground))
+    if foreground != notepad:
+        ImageGrab.grab().save(output)
+        sys.exit("Notepad is not in the foreground")
 
     type_text(TYPED)
     set_clipboard(PASTED)
