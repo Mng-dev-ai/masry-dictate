@@ -2,9 +2,6 @@ name: Windows
 
 on:
   pull_request:
-    paths:
-      - windows/**
-      - .github/workflows/windows.yml
   workflow_dispatch:
 
 permissions:
@@ -34,137 +31,61 @@ jobs:
           mkdir clips
           speak school 'ذهب الولد إلى المدرسة في الصباح'
           speak weather 'الجو جميل اليوم في مدينة القاهرة'
-          speak egyptian 'انا عايز اشرب قهوة في البيت النهارده'
       - uses: actions/upload-artifact@v7
         with:
           name: clips
           path: clips
 
-  build:
+  windows-x64:
     needs: clip
     runs-on: windows-latest
     timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: windows
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        working-directory: windows
         run: rustup toolchain install
-      - name: Fetch crates
-        working-directory: windows
-        run: cargo fetch --locked
+      - name: Unit tests
+        run: cargo test --lib --locked
       - name: Build
-        working-directory: windows
         run: cargo build --release --locked
+      - name: Check that no Visual C++ runtime is needed
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
+          $dependents = & $dumpbin /dependents target\release\masry-dictate.exe
+          $dependents
+          if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
+          if ($dependents -match 'vcruntime|msvcp') { throw 'The exe needs the Visual C++ runtime' }
+      - name: Package
+        run: |
+          $packages = (cargo metadata --format-version 1 --locked | ConvertFrom-Json).packages
+          $version = ($packages | Where-Object name -EQ masry-dictate).version
+          $license = Join-Path (Split-Path ($packages | Where-Object name -EQ tinyasr).manifest_path) LICENSE
+          iscc "/DAppVersion=$version" "/DTinyasrLicense=$license" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
+          Get-ChildItem target\installer, target\release\masry-dictate.exe | Format-Table Name, Length
       - uses: actions/upload-artifact@v7
         with:
-          name: transcribe-x64
-          path: windows/target/release/transcribe.exe
+          name: Masry-Dictate-Windows-installer
+          path: windows/target/installer/*.exe
+          if-no-files-found: error
       - uses: actions/download-artifact@v8
         with:
           name: clips
-          path: clips
-      - name: Transcribe
-        shell: bash
-        run: |
-          echo "$PROCESSOR_IDENTIFIER, $NUMBER_OF_PROCESSORS processors"
-          windows/target/release/transcribe.exe models clips/*.wav
-
-  arm:
-    needs: build
-    runs-on: windows-11-arm
-    timeout-minutes: 20
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: transcribe-x64
-      - uses: actions/download-artifact@v8
-        with:
-          name: clips
-          path: clips
-      - name: Transcribe under x64 emulation
-        shell: bash
-        run: |
-          echo "$PROCESSOR_IDENTIFIER, $NUMBER_OF_PROCESSORS processors"
-          ./transcribe.exe models clips/*.wav
-
-  probe:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    env:
-      PYTHONUTF8: 1
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: transcribe-x64
-      - uses: actions/download-artifact@v8
-        with:
-          name: clips
-          path: clips
-      - name: Installed tools
-        continue-on-error: true
-        run: |
-          Get-ComputerInfo OsName, OsVersion, OsArchitecture, WindowsInstallationType | Format-List
-          Get-Command iscc | Format-List Source
-          Get-ItemProperty HKLM:\SOFTWARE\*\Microsoft\Windows\CurrentVersion\Uninstall\Inno*, HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno* | Format-List DisplayName, DisplayVersion, InstallLocation
-          Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' | Format-List name, pv, location
-          Get-AppxPackage *Notepad* | Format-List Name, Version, InstallLocation
-          Get-ChildItem "$env:SystemRoot\notepad.exe", "$env:SystemRoot\System32\notepad.exe" | Format-List FullName, Length
-          whoami /groups | Select-String 'Label|INTERACTIVE|Administrators'
-          python -VV
-          pip install --quiet pillow sounddevice soundfile numpy
-      - name: Close the first-sign-in screens
-        if: matrix.runner == 'windows-11-arm'
-        continue-on-error: true
-        run: |
-          New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | New-ItemProperty -Name DisablePrivacyExperience -Value 1 | Out-Null
-          Stop-Process -Name WWAHost, SystemPropertiesPerformance -Force
-          Start-Sleep 5
-          Get-Process WWAHost -ErrorAction SilentlyContinue
-      - name: Desktop
-        continue-on-error: true
-        run: python windows/probes/probe.py desktop desktop.png notepad.exe
-      - name: Desktop with the Store Notepad
-        if: matrix.runner == 'windows-11-arm'
-        continue-on-error: true
-        run: python windows/probes/probe.py desktop desktop-store.png explorer.exe 'shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App'
-      - name: Keyboard hook
-        continue-on-error: true
-        run: python windows/probes/probe.py hook
-      - name: Clipboard
-        continue-on-error: true
-        run: python windows/probes/probe.py clipboard
-      - name: Audio before
-        continue-on-error: true
-        run: |
-          Get-Service AudioSrv, AudioEndpointBuilder | Format-Table Name, Status, StartType
-          Get-PnpDevice -Class MEDIA, AudioEndpoint -ErrorAction SilentlyContinue | Format-Table Status, Class, FriendlyName
-          python windows/probes/probe.py audio-devices
-      - name: Install VB-CABLE
-        continue-on-error: true
+          path: windows/target/clips
+      - name: Install a virtual audio cable
         uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
-      - name: Audio after
-        continue-on-error: true
+      - name: End-to-end test
+        timeout-minutes: 15
         run: |
-          Get-Service AudioSrv, AudioEndpointBuilder | Format-Table Name, Status, StartType
-          Get-PnpDevice -Class MEDIA, AudioEndpoint -ErrorAction SilentlyContinue | Format-Table Status, Class, FriendlyName
-          python windows/probes/probe.py audio-devices
-          foreach ($clip in Get-ChildItem clips) {
-              python windows/probes/probe.py audio-record $clip.FullName "recorded-$($clip.Name)"
-          }
-      - name: Transcribe the recording
-        continue-on-error: true
-        shell: bash
-        run: ./transcribe.exe models recorded-*.wav
+          pip install --quiet pillow
+          $installer = Get-ChildItem target\installer\*.exe
+          python e2e/run.py $installer.FullName target/clips target/e2e
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: probe-${{ matrix.runner }}
-          path: |
-            desktop*.png
-            recorded-*.wav
+          name: end-to-end
+          path: windows/target/e2e

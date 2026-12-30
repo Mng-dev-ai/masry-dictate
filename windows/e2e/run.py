@@ -1,0 +1,420 @@
+"""Drives the installed app on a Windows desktop: python run.py INSTALLER CLIPS_FOLDER OUTPUT_FOLDER
+
+The default playback device must be a virtual cable that feeds the default microphone.
+"""
+
+import ctypes
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+import wave
+import winsound
+from ctypes import wintypes
+from pathlib import Path
+
+from PIL import ImageGrab
+
+NAME = "Masry Dictate"
+LOCAL = Path(os.environ["LOCALAPPDATA"])
+PROGRAM = LOCAL / "Programs" / NAME
+EXE = PROGRAM / "masry-dictate.exe"
+SHORTCUT = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs" / f"{NAME}.lnk"
+DATA = LOCAL / NAME
+MODELS = DATA / "Models"
+HISTORY = DATA / "History.jsonl"
+SETTINGS = DATA / "Settings.json"
+
+WEATHER = "الجو جميل اليوم في مدينة القاهرة"
+SCHOOL_HEARD = "ذهب الولد إلى المدرسة في الصباح"
+SCHOOL_CORRECTED = "ذهب الولد إلى الجامعة في الصباح"
+DICTIONARY = {"الجامعة": ["المدرسة"]}
+CLIPBOARD_TEXT = "نص المستخدم user text"
+CLIPBOARD_HTML = (
+    b"Version:0.9\r\nStartHTML:00000071\r\nEndHTML:00000126\r\nStartFragment:00000071\r\nEndFragment:00000126\r\n"
+    b"<html><body><b>user text</b></body></html>"
+)
+
+MAIN_CLASS = "MasryDictate"
+INDICATOR_CLASS = "MasryDictateIndicator"
+MENU_CLASS = "#32768"
+WM_GETTEXT = 0x000D
+WM_CONTEXTMENU = 0x007B
+WM_TRAY = 0x8001
+MN_GETHMENU = 0x01E1
+MF_BYPOSITION = 0x0400
+KEYEVENTF_EXTENDEDKEY = 1
+KEYEVENTF_KEYUP = 2
+VK_ESCAPE = 0x1B
+VK_F24 = 0x87
+VK_RCONTROL = 0xA3
+CF_UNICODETEXT = 13
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+ENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class INPUTUNION(ctypes.Union):
+    _fields_ = [("ki", KEYBDINPUT), ("mouse_sized", ctypes.c_byte * 32)]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("union", INPUTUNION)]
+
+
+user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+user32.EnumWindows.argtypes = [ENUMPROC, wintypes.LPARAM]
+user32.EnumChildWindows.argtypes = [wintypes.HWND, ENUMPROC, wintypes.LPARAM]
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPVOID]
+user32.SendMessageW.restype = ctypes.c_ssize_t
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.GetMenuItemCount.argtypes = [wintypes.HMENU]
+user32.GetMenuStringW.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+user32.OpenClipboard.argtypes = [wintypes.HWND]
+user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+user32.SetClipboardData.restype = wintypes.HANDLE
+user32.GetClipboardData.argtypes = [wintypes.UINT]
+user32.GetClipboardData.restype = wintypes.HANDLE
+kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalLock.restype = wintypes.LPVOID
+kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalSize.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalSize.restype = ctypes.c_size_t
+
+
+class Failure(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Failure(message)
+
+
+def check(result):
+    if not result:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return result
+
+
+def wait_for(condition, seconds, message):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if result := condition():
+            return result
+        time.sleep(0.05)
+    raise Failure(f"{message} within {seconds} s")
+
+
+def passed(step, evidence):
+    print(f"PASS {step}: {evidence}", flush=True)
+
+
+def send_key(virtual_key, down):
+    flags = 0 if down else KEYEVENTF_KEYUP
+    if virtual_key == VK_RCONTROL:
+        flags |= KEYEVENTF_EXTENDEDKEY
+    event = INPUT(type=1, union=INPUTUNION(ki=KEYBDINPUT(virtual_key, 0, flags, 0, 0)))
+    check(user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)))
+
+
+def tap(virtual_key):
+    send_key(virtual_key, True)
+    send_key(virtual_key, False)
+
+
+def text_of(window):
+    buffer = ctypes.create_unicode_buffer(1024)
+    user32.GetWindowTextW(window, buffer, 1024)
+    return buffer.value
+
+
+def class_of(window):
+    buffer = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(window, buffer, 256)
+    return buffer.value
+
+
+def windows_of(parent=None):
+    found = []
+
+    def collect(window, _):
+        found.append(window)
+        return True
+
+    if parent is None:
+        user32.EnumWindows(ENUMPROC(collect), 0)
+    else:
+        user32.EnumChildWindows(parent, ENUMPROC(collect), 0)
+    return found
+
+
+def find_window(name, visible=False):
+    return next((w for w in windows_of() if class_of(w) == name and (not visible or user32.IsWindowVisible(w))), None)
+
+
+def status():
+    window = find_window(MAIN_CLASS)
+    return text_of(window).partition(" — ")[2] if window else ""
+
+
+def indicator():
+    """The message the indicator shows, or None while it is hidden."""
+    window = find_window(INDICATOR_CLASS, visible=True)
+    return text_of(window) if window else None
+
+
+def clipboard_formats():
+    return CF_UNICODETEXT, check(user32.RegisterClipboardFormatW("HTML Format"))
+
+
+def set_clipboard(contents):
+    check(user32.OpenClipboard(None))
+    try:
+        check(user32.EmptyClipboard())
+        for clipboard_format, data in contents.items():
+            memory = check(kernel32.GlobalAlloc(2, len(data)))
+            ctypes.memmove(check(kernel32.GlobalLock(memory)), data, len(data))
+            kernel32.GlobalUnlock(memory)
+            check(user32.SetClipboardData(clipboard_format, memory))
+    finally:
+        user32.CloseClipboard()
+
+
+def get_clipboard():
+    if not user32.OpenClipboard(None):
+        return None
+    try:
+        contents = {}
+        for clipboard_format in clipboard_formats():
+            if memory := user32.GetClipboardData(clipboard_format):
+                source = check(kernel32.GlobalLock(memory))
+                contents[clipboard_format] = ctypes.string_at(source, kernel32.GlobalSize(memory))
+                kernel32.GlobalUnlock(memory)
+        return contents
+    finally:
+        user32.CloseClipboard()
+
+
+def history():
+    return [json.loads(line) for line in HISTORY.read_text("utf-8").splitlines()] if HISTORY.exists() else []
+
+
+def running():
+    listing = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE.name}"], capture_output=True, text=True)
+    return EXE.name in listing.stdout
+
+
+def fingerprints(folder):
+    return {file.relative_to(folder).as_posix(): (hashlib.sha256(file.read_bytes()).hexdigest(), file.stat().st_mtime_ns)
+            for file in sorted(folder.rglob("*")) if file.is_file()}
+
+
+class Desktop:
+    def __init__(self, installer, clips, output):
+        self.installer = installer
+        self.clips = clips
+        self.output = output
+        self.notepad = None
+        self.editor = None
+
+    def screenshot(self, name):
+        ImageGrab.grab().save(self.output / f"{name}.png")
+
+    def install(self, log):
+        command = [self.installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={self.output / log}"]
+        code = subprocess.run(command, timeout=120).returncode
+        require(code == 0, f"the installer exited with {code}")
+
+    def launch(self, seconds):
+        """Starts the app, waits until it is ready and returns the statuses it went through."""
+        subprocess.Popen([EXE])
+        statuses = []
+
+        def ready():
+            now = status()
+            if now and now not in statuses:
+                statuses.append(now)
+            return now == "Ready"
+
+        try:
+            wait_for(ready, seconds, "the app was not ready")
+        finally:
+            print("statuses:", statuses, flush=True)
+        return statuses
+
+    def open_notepad(self):
+        subprocess.Popen(["notepad.exe"])
+        self.notepad = wait_for(lambda: find_window("Notepad", visible=True), 30, "Notepad did not open")
+        self.editor = next(w for w in windows_of(self.notepad) if class_of(w) == "Edit")
+        self.focus_notepad()
+
+    def focus_notepad(self):
+        def focused():
+            if user32.GetForegroundWindow() != self.notepad:
+                tap(VK_ESCAPE)
+                user32.SetForegroundWindow(self.notepad)
+                time.sleep(0.5)
+            return user32.GetForegroundWindow() == self.notepad
+
+        wait_for(focused, 10, "Notepad did not come to the foreground")
+
+    def notepad_text(self):
+        buffer = ctypes.create_unicode_buffer(4096)
+        user32.SendMessageW(self.editor, WM_GETTEXT, 4096, buffer)
+        return buffer.value
+
+    def hold_and_play(self, clip, during):
+        """Holds Right Ctrl while the clip plays, calling `during` in its middle."""
+        path = str(self.clips / f"{clip}.wav")
+        with wave.open(path) as audio:
+            duration = audio.getnframes() / audio.getframerate()
+        send_key(VK_RCONTROL, True)
+        try:
+            wait_for(lambda: indicator() == "Listening", 5, "the indicator did not say Listening")
+            winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+            time.sleep(duration / 2)
+            during()
+            time.sleep(duration / 2 + 0.5)
+        finally:
+            winsound.PlaySound(None, 0)
+            send_key(VK_RCONTROL, False)
+
+    def screenshot_listening(self):
+        require(indicator() == "Listening", f"the indicator says {indicator()!r} while the key is held")
+        self.screenshot("indicator-listening")
+
+    def run(self):
+        DATA.mkdir(parents=True, exist_ok=True)
+        SETTINGS.write_text(json.dumps({"dictionary": DICTIONARY}, ensure_ascii=False), "utf-8")
+        self.install("install.log")
+        require(EXE.exists() and SHORTCUT.exists(), "the program or its shortcut is missing")
+        passed("silent install", f"{EXE} and {SHORTCUT} exist")
+
+        started = time.monotonic()
+        statuses = self.launch(300)
+        require(any(s.startswith("Downloading") for s in statuses), "the app did not download the model")
+        passed("first launch", f"ready after {time.monotonic() - started:.1f} s, having downloaded the model")
+
+        self.dictate()
+        self.interrupt()
+        self.correct()
+        self.open_menu()
+        self.update()
+        self.uninstall()
+
+    def dictate(self):
+        text_format, html_format = clipboard_formats()
+        original = {text_format: (CLIPBOARD_TEXT + "\0").encode("utf-16-le"), html_format: CLIPBOARD_HTML}
+        set_clipboard(original)
+        self.open_notepad()
+        self.hold_and_play("weather", self.screenshot_listening)
+        released = time.monotonic()
+        wait_for(lambda: WEATHER in self.notepad_text(), 20, f"Notepad did not receive {WEATHER!r}")
+        passed("dictation", f"Notepad holds {self.notepad_text()!r} {time.monotonic() - released:.2f} s after key-up")
+        entries = history()
+        require(len(entries) == 1 and entries[0]["output"] == self.notepad_text(), f"History holds {entries}")
+        passed("history", json.dumps(entries[0], ensure_ascii=False))
+        time.sleep(1)
+        restored = get_clipboard()
+        require(restored and all(restored.get(f, b"").startswith(data) for f, data in original.items()),
+                f"the clipboard holds {restored}")
+        passed("clipboard restore", f"{restored}")
+
+    def interrupt(self):
+        before = self.notepad_text()
+
+        def press_another_key():
+            tap(VK_F24)
+            wait_for(lambda: indicator() == "Cancelled", 1, "the indicator did not say Cancelled")
+
+        self.focus_notepad()
+        self.hold_and_play("weather", press_another_key)
+        time.sleep(3)
+        require(self.notepad_text() == before, f"Notepad changed to {self.notepad_text()!r}")
+        require(len(history()) == 1, f"History has {len(history())} lines")
+        passed("interrupted hold", "indicator said Cancelled, Notepad and History are unchanged")
+
+    def correct(self):
+        self.focus_notepad()
+        self.hold_and_play("school", lambda: None)
+        wait_for(lambda: SCHOOL_CORRECTED in self.notepad_text(), 20, f"Notepad did not receive {SCHOOL_CORRECTED!r}")
+        entry = history()[-1]
+        require(SCHOOL_HEARD in entry["transcript"] and SCHOOL_CORRECTED in entry["output"], f"History holds {entry}")
+        passed("dictionary", f"heard {entry['transcript']!r}, pasted {entry['output']!r}")
+
+    def open_menu(self):
+        user32.SetCursorPos(700, 600)
+        user32.PostMessageW(find_window(MAIN_CLASS), WM_TRAY, 0, WM_CONTEXTMENU)
+        window = wait_for(lambda: find_window(MENU_CLASS, visible=True), 5, "the tray menu did not open")
+        time.sleep(0.5)
+        menu = user32.SendMessageW(window, MN_GETHMENU, 0, None)
+        items = []
+        for position in range(user32.GetMenuItemCount(menu)):
+            buffer = ctypes.create_unicode_buffer(256)
+            user32.GetMenuStringW(menu, position, buffer, 256, MF_BYPOSITION)
+            items.append(buffer.value)
+        self.screenshot("tray-menu")
+        tap(VK_ESCAPE)
+        wait_for(lambda: not find_window(MENU_CLASS, visible=True), 5, "Escape did not close the tray menu")
+        require(items == ["Ready", "Hold right Ctrl and speak", "", "Settings…", "Quit"], f"the menu shows {items}")
+        passed("tray menu", f"{items}")
+
+    def update(self):
+        before = fingerprints(DATA)
+        require(running(), "the app is not running before the update")
+        self.install("update.log")
+        require(not running(), "the app still runs after the update")
+        require(fingerprints(DATA) == before, "the update changed the app's data")
+        passed("install over the running app", f"it exited, and {', '.join(before)} are unchanged")
+        statuses = self.launch(60)
+        require(not any(s.startswith("Downloading") for s in statuses), "the updated app downloaded the model again")
+        require(fingerprints(DATA) == before, "the relaunch changed the app's data")
+        passed("relaunch", f"ready after {statuses}")
+
+    def uninstall(self):
+        require(running(), "the app is not running before the uninstall")
+        subprocess.run([PROGRAM / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
+        wait_for(lambda: not PROGRAM.exists(), 60, f"{PROGRAM} was not removed")
+        require(not running(), "the app still runs after the uninstall")
+        require(not SHORTCUT.exists() and not MODELS.exists(), "the shortcut or the Models folder remains")
+        left = sorted(file.name for file in DATA.iterdir())
+        require(left == [HISTORY.name, SETTINGS.name], f"{DATA} holds {left}")
+        passed("uninstall while running", f"program, shortcut and Models are gone; {left} remain")
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    installer, clips, output = map(lambda argument: Path(argument).resolve(), sys.argv[1:])
+    output.mkdir(parents=True, exist_ok=True)
+    desktop = Desktop(installer, clips, output)
+    try:
+        desktop.run()
+    except Exception as error:
+        desktop.screenshot("failure")
+        print(f"status {status()!r}, indicator {indicator()!r}, history {history()}")
+        sys.exit(f"FAIL {error}")
+
+
+if __name__ == "__main__":
+    main()

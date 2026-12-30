@@ -1,0 +1,4 @@
+Masry Dictate uses the following third-party work under the Apache License 2.0, whose text is in LICENSE-tinyasr.txt:
+
+- tinyasr, the speech recognition library: https://github.com/dkaraush/tinyasr
+- TinyASR, the speech model downloaded on first start: https://huggingface.co/TelegramMessenger/TinyASR
