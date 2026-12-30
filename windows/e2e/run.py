@@ -198,9 +198,7 @@ def set_clipboard(contents):
             kernel32.GlobalUnlock(memory)
             check(user32.SetClipboardData(clipboard_format, memory))
     finally:
-        before = user32.GetClipboardSequenceNumber()
         user32.CloseClipboard()
-        print("SEQUENCE before close", before, "after", user32.GetClipboardSequenceNumber())
 
 
 def get_clipboard():
@@ -317,6 +315,9 @@ class Desktop:
         statuses = self.launch(300)
         require(any(s.startswith("Downloading") for s in statuses), "the app did not download the model")
         passed("first launch", f"ready after {time.monotonic() - started:.1f} s, having downloaded the model")
+        code = subprocess.run([EXE], timeout=10).returncode
+        require(code == 0 and status() == "Ready", f"a second launch exited with {code}")
+        passed("second launch", "it exited and the first is still ready")
 
         self.dictate()
         self.interrupt()
