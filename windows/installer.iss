@@ -23,7 +23,7 @@ OutputBaseFilename=Masry-Dictate-Setup-{#AppVersion}
 [Files]
 Source: "target\release\{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#TinyasrLicense}"; DestDir: "{app}"; DestName: "LICENSE-tinyasr.txt"; Flags: ignoreversion
-Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "target\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Exe}"

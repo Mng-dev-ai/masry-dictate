@@ -1,0 +1,20 @@
+Masry Dictate for Windows includes or downloads the following third-party work.
+
+TinyASR, the speech model downloaded on first start: https://huggingface.co/TelegramMessenger/TinyASR
+Under the Apache License 2.0, whose text is in LICENSE-tinyasr.txt.
+
+The Rust standard library: https://github.com/rust-lang/rust
+Under the MIT License or the Apache License 2.0.
+
+The crates below are linked into masry-dictate.exe, each under the licence that follows its name.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}: {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

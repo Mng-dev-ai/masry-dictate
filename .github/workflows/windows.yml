@@ -3,6 +3,11 @@ name: Windows
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the installer as a prerelease
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -59,6 +64,17 @@ jobs:
           $dependents
           if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
           if ($dependents -match 'vcruntime|msvcp') { throw 'The exe needs the Visual C++ runtime' }
+      - name: Collect the licences of the linked crates
+        shell: bash
+        env:
+          VERSION: 0.9.3
+          SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
+        run: |
+          name="cargo-about-$VERSION-x86_64-pc-windows-msvc"
+          curl -fsSL -o target/about.tar.gz "https://github.com/EmbarkStudios/cargo-about/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256 *target/about.tar.gz" | sha256sum -c
+          tar -xzf target/about.tar.gz -C target
+          "target/$name/cargo-about" about generate --locked --fail about.hbs -o target/THIRD-PARTY-NOTICES.txt
       - name: Package
         run: |
           $packages = (cargo metadata --format-version 1 --locked | ConvertFrom-Json).packages
@@ -89,3 +105,56 @@ jobs:
         with:
           name: end-to-end
           path: windows/target/e2e
+
+  windows-arm:
+    needs: windows-x64
+    runs-on: windows-11-arm
+    # Informs only: other windows on this runner's desktop take the focus.
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Masry-Dictate-Windows-installer
+          path: installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: clips
+      - name: Install a virtual audio cable
+        uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
+      - name: End-to-end test
+        timeout-minutes: 20
+        run: |
+          pip install --quiet pillow
+          $installer = Get-ChildItem installer\*.exe
+          python windows/e2e/run.py $installer.FullName clips e2e
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: end-to-end-arm
+          path: e2e
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: windows-x64
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Masry-Dictate-Windows-installer
+          path: installer
+      - name: Create the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' windows/Cargo.toml | head -1)
+          # `windows-v` doesn't match the `v*` filter that starts the Mac release workflow.
+          # `--latest=false` keeps the README's `releases/latest` link on the Mac release.
+          gh release create "windows-v$version" installer/*.exe --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "Masry Dictate for Windows $version (beta)" --notes-file windows/RELEASE_NOTES.md
