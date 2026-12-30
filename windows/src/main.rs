@@ -1,28 +1,39 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod autostart;
 mod clipboard;
+mod dialog;
+mod dictionary_page;
 mod engine;
 mod events;
+mod general_page;
+mod history_page;
 mod hook;
 mod keyboard;
 mod overlay;
 mod recorder;
+mod rows;
+mod settings_window;
 mod tray;
 
 use std::cell::{Cell, RefCell};
 use std::env;
 use std::process::ExitCode;
+use std::thread;
+use std::time::Duration;
 
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_TIMEOUT, GetLastError, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
 };
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateMutexW, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
-    GetWindowThreadProcessId, MB_ICONERROR, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW,
+    GetMessageW, GetWindowThreadProcessId, MB_ICONERROR, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassW, RegisterWindowMessageW, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW,
+    WS_OVERLAPPED,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -31,9 +42,13 @@ use crate::events::WM_EVENT;
 use crate::tray::{Command, WM_TRAY};
 
 const NAME: PCWSTR = w!("Masry Dictate");
-/// The class of the hidden main window, by which `--quit` finds the running app.
+/// The class of the hidden main window, by which `--quit` and a second launch find the running app.
 const CLASS: PCWSTR = w!("MasryDictate");
 const MUTEX: PCWSTR = w!("Local\\MasryDictate");
+/// A second launch sends it to open the Settings window.
+const WM_SHOW_SETTINGS: u32 = WM_APP + 2;
+const FIND_ATTEMPTS: u32 = 50;
+const FIND_INTERVAL: Duration = Duration::from_millis(100);
 const QUIT_TIMEOUT_MS: u32 = 10_000;
 
 thread_local! {
@@ -46,7 +61,8 @@ fn main() -> ExitCode {
     if env::args().any(|argument| argument == "--quit") {
         return if quit_running_app().is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
-    match run() {
+    let at_login = env::args().any(|argument| argument == "--login");
+    match run(at_login) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let message = HSTRING::from(format!("Masry Dictate couldn't start: {error}"));
@@ -68,12 +84,33 @@ fn quit_running_app() -> Result<()> {
     }
 }
 
-fn run() -> Result<()> {
+/// Has the running app open its Settings window.
+fn show_settings_of_running_app() {
+    for _ in 0..FIND_ATTEMPTS {
+        if let Ok(window) = unsafe { FindWindowW(CLASS, None) } {
+            unsafe {
+                let mut process = 0;
+                GetWindowThreadProcessId(window, Some(&mut process));
+                let _ = AllowSetForegroundWindow(process);
+                let _ = PostMessageW(Some(window), WM_SHOW_SETTINGS, WPARAM(0), LPARAM(0));
+            }
+            return;
+        }
+        // It has only just started.
+        thread::sleep(FIND_INTERVAL);
+    }
+}
+
+fn run(at_login: bool) -> Result<()> {
     unsafe {
         let _mutex = CreateMutexW(None, false, MUTEX)?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            if !at_login {
+                show_settings_of_running_app();
+            }
             return Ok(());
         }
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         let module = GetModuleHandleW(None)?.into();
         let class =
@@ -96,10 +133,15 @@ fn run() -> Result<()> {
         )?;
         let app = App::new(window)?;
         APP.set(Some(app));
+        if !at_login {
+            settings_window::show();
+        }
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
-            DispatchMessageW(&message);
+            if !settings_window::dispatch(&message) {
+                DispatchMessageW(&message);
+            }
         }
     }
     Ok(())
@@ -115,6 +157,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
             with_app(App::tick);
         }
         WM_TRAY if tray::opens_menu(lparam) => show_menu(window),
+        WM_SHOW_SETTINGS => settings_window::show(),
         WM_DESTROY => {
             APP.set(None);
             unsafe { PostQuitMessage(0) };
@@ -136,6 +179,7 @@ fn show_menu(window: HWND) {
         Some(Command::CopyError) => {
             with_app(|app| app.copy_last_error());
         }
+        Some(Command::Settings) => settings_window::show(),
         Some(Command::Quit) => {
             let _ = unsafe { DestroyWindow(window) };
         }
@@ -143,6 +187,7 @@ fn show_menu(window: HWND) {
     }
 }
 
+/// Runs `body` on the app; `None` while it is starting or once it has quit.
 fn with_app<T>(body: impl FnOnce(&mut App) -> T) -> Option<T> {
     APP.with_borrow_mut(|app| app.as_mut().map(body))
 }

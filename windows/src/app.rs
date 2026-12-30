@@ -1,9 +1,9 @@
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Instant, SystemTime};
 
-use masry_dictate::dictionary::{Dictionary, corrected};
+use masry_dictate::dictionary::corrected;
 use masry_dictate::flow::{Action, Dictation, Flow, Indicator, Notice, Target};
 use masry_dictate::history::{self, HistoryEntry};
 use masry_dictate::keys::{DictationKey, MODIFIERS};
@@ -20,7 +20,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, KillTimer, SetTimer, SetWindowTextW,
 };
-use windows::core::{HSTRING, Result};
+use windows::core::{self, HSTRING};
 
 use crate::clipboard::{self, Saved};
 use crate::engine::{self, Job};
@@ -29,6 +29,7 @@ use crate::hook::Hook;
 use crate::keyboard;
 use crate::overlay::Overlay;
 use crate::recorder::Recording;
+use crate::settings_window::{self, WM_HISTORY_CHANGED, WM_MODEL_CHANGED};
 use crate::tray::{MenuState, Tray};
 
 const TICK_TIMER: usize = 1;
@@ -41,9 +42,8 @@ pub struct App {
     window: HWND,
     events: Sender,
     flow: Flow,
-    key: DictationKey,
-    microphone: Option<String>,
-    dictionary: Dictionary,
+    settings: Settings,
+    settings_file: PathBuf,
     history_file: PathBuf,
     recording: Option<Recording>,
     saved_clipboard: Option<Saved>,
@@ -57,22 +57,22 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(window: HWND) -> Result<Self> {
+    pub fn new(window: HWND) -> core::Result<Self> {
         let directory =
             PathBuf::from(env::var_os("LOCALAPPDATA").expect("Windows sets LOCALAPPDATA")).join("Masry Dictate");
-        let settings = Settings::load(&directory.join("Settings.json"));
+        let settings_file = directory.join("Settings.json");
+        let settings = Settings::load(&settings_file)?;
         let events = Sender::new(window);
         let mut app = Self {
             window,
             events,
             flow: Flow::new(settings.dictation_key),
-            key: settings.dictation_key,
-            microphone: settings.microphone,
-            dictionary: settings.dictionary,
             history_file: directory.join("History.jsonl"),
             recording: None,
             saved_clipboard: None,
             hook: Hook::start(settings.dictation_key, events)?,
+            settings,
+            settings_file,
             engine: engine::start(directory.join("Models"), events),
             overlay: Overlay::new()?,
             tray: Tray::new(window, String::new())?,
@@ -90,7 +90,7 @@ impl App {
             Event::Press => {
                 self.ticks_seen_up = 0;
                 self.overlay.move_to_pointer_monitor();
-                if self.key == DictationKey::RightAlt {
+                if self.settings.dictation_key == DictationKey::RightAlt {
                     keyboard::tap_unassigned_key();
                 }
                 self.flow.press(now)
@@ -99,11 +99,12 @@ impl App {
             Event::Release { destination } => self.flow.release(destination, SystemTime::now(), now),
             Event::Model(status) => {
                 self.flow.model = status;
+                settings_window::post(WM_MODEL_CHANGED);
                 Vec::new()
             }
             Event::Transcribed { id, transcript } => {
                 let result = transcript.map(|transcript| {
-                    let output = corrected(&transcript, &self.dictionary);
+                    let output = corrected(&transcript, &self.settings.dictionary);
                     Dictation { transcript, output }
                 });
                 self.flow.transcribed(id, result, now)
@@ -121,7 +122,7 @@ impl App {
 
     pub fn tick(&mut self) {
         let now = Instant::now();
-        if self.flow.key_is_down() && !keyboard::is_down(self.key.virtual_key()) {
+        if self.flow.key_is_down() && !keyboard::is_down(self.settings.dictation_key.virtual_key()) {
             self.ticks_seen_up += 1;
             if self.ticks_seen_up == LOST_RELEASE_TICKS {
                 self.hook.release_lost();
@@ -143,10 +144,45 @@ impl App {
     pub fn menu_state(&self) -> MenuState {
         MenuState {
             status: self.flow.status(),
-            can_retry: matches!(self.flow.model, ModelStatus::DownloadFailed(_) | ModelStatus::LoadFailed(_)),
-            key_hint: (self.flow.model == ModelStatus::Ready).then(|| format!("Hold {} and speak", self.key.label())),
+            can_retry: self.can_retry(),
+            key_hint: (self.flow.model == ModelStatus::Ready)
+                .then(|| format!("Hold {} and speak", self.settings.dictation_key.label())),
             last_error: self.flow.last_error.clone(),
         }
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Saves the settings with `change` made to them, then applies them.
+    pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let mut settings = self.settings.clone();
+        change(&mut settings);
+        settings.save(&self.settings_file).map_err(|error| format!("The settings can't be saved: {error}"))?;
+        if settings.dictation_key != self.settings.dictation_key {
+            self.hook.set_key(settings.dictation_key);
+            self.flow.set_key(settings.dictation_key);
+        }
+        self.settings = settings;
+        Ok(())
+    }
+
+    pub fn history_file(&self) -> &Path {
+        &self.history_file
+    }
+
+    pub fn model(&self) -> &ModelStatus {
+        &self.flow.model
+    }
+
+    pub fn model_status(&self) -> String {
+        self.flow.model_status()
+    }
+
+    /// The model isn't there after a failure.
+    pub fn can_retry(&self) -> bool {
+        matches!(self.flow.model, ModelStatus::DownloadFailed(_) | ModelStatus::LoadFailed(_))
     }
 
     pub fn retry(&self) {
@@ -163,13 +199,15 @@ impl App {
         for action in actions {
             let now = Instant::now();
             let more = match action {
-                Action::StartRecording { id } => match Recording::start(id, self.microphone.clone(), self.events) {
-                    Ok(recording) => {
-                        self.recording = Some(recording);
-                        Vec::new()
+                Action::StartRecording { id } => {
+                    match Recording::start(id, self.settings.microphone.clone(), self.events) {
+                        Ok(recording) => {
+                            self.recording = Some(recording);
+                            Vec::new()
+                        }
+                        Err(_) => self.flow.recording_failed(id, Notice::MicrophoneFailed, now),
                     }
-                    Err(_) => self.flow.recording_failed(id, Notice::MicrophoneFailed, now),
-                },
+                }
                 Action::StopRecording => {
                     if let Some(recording) = self.recording.take() {
                         recording.stop();
@@ -185,6 +223,7 @@ impl App {
                     if let Err(error) = history::append(&self.history_file, &entry) {
                         self.flow.last_error = Some(format!("History not saved: {error}"));
                     }
+                    settings_window::post(WM_HISTORY_CHANGED);
                     Vec::new()
                 }
                 Action::CheckTarget { destination } => self.flow.target(target(destination), now),

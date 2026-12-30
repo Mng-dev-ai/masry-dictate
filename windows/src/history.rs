@@ -4,10 +4,15 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::format_description::StaticFormatDescription;
 use time::macros::format_description;
+use time::{OffsetDateTime, PrimitiveDateTime};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
+/// ISO 8601 in UTC, as the Mac app writes it.
+const DATE_FORMAT: StaticFormatDescription = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
 const SPEECH_MODEL: &str = "TelegramMessenger/TinyASR";
 
 /// One delivered dictation, a line of the history file in the Mac app's format.
@@ -25,16 +30,20 @@ pub struct HistoryEntry {
 
 impl HistoryEntry {
     pub fn new(key_up: SystemTime, output: String, transcript: String) -> Self {
-        let format = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
         Self {
             id: Uuid::new_v4().hyphenated().to_string().to_uppercase(),
-            date: OffsetDateTime::from(key_up).format(format).expect("the format has only date and time parts"),
+            date: OffsetDateTime::from(key_up).format(DATE_FORMAT).expect("the format has only date and time parts"),
             output,
             transcript,
             language: None,
             speech: SPEECH_MODEL.to_string(),
             translator: None,
         }
+    }
+
+    /// The key-up time in UTC, unless the line was edited into something else.
+    pub fn key_up(&self) -> Option<PrimitiveDateTime> {
+        PrimitiveDateTime::parse(&self.date, DATE_FORMAT).ok()
     }
 }
 
@@ -70,6 +79,28 @@ pub fn append(file: &Path, entry: &HistoryEntry) -> io::Result<()> {
     history.write_all(&line).inspect_err(|_| {
         let _ = history.set_len(end);
     })
+}
+
+/// Deletes `file`; one that is absent is already clear.
+pub fn clear(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+/// The positions in `entries` of those whose output or transcript contains `query`, last first, ignoring case and
+/// diacritics.
+pub fn matching(entries: &[HistoryEntry], query: &str) -> Vec<usize> {
+    let query = folded(query.trim());
+    let matches = |entry: &HistoryEntry| {
+        query.is_empty() || folded(&entry.output).contains(&query) || folded(&entry.transcript).contains(&query)
+    };
+    (0..entries.len()).rev().filter(|&index| matches(&entries[index])).collect()
+}
+
+fn folded(text: &str) -> String {
+    text.nfd().filter(|&character| !is_combining_mark(character)).flat_map(char::to_lowercase).collect()
 }
 
 /// The length of `bytes` up to and including the last newline.
@@ -116,5 +147,12 @@ mod tests {
         let outputs: Vec<_> = load(&file).into_iter().map(|entry| entry.output).collect();
         assert_eq!(outputs, ["أهلا", "تاني"]);
         assert_eq!(fs::read_to_string(&file).unwrap().lines().count(), 2);
+    }
+
+    #[test]
+    fn a_search_ignores_diacritics() {
+        let entry = |text: &str| HistoryEntry::new(SystemTime::UNIX_EPOCH, text.to_string(), text.to_string());
+        let entries = [entry("مَرْحَبًا"), entry("أهلا"), entry("قال مَرْحَبًا")];
+        assert_eq!(matching(&entries, "مرحبا"), [2, 0]);
     }
 }

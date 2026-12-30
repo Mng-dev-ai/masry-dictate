@@ -15,6 +15,8 @@ use crate::events::{Event, Sender};
 use crate::keyboard::{OWN_EVENT_TAG, is_down};
 
 const WM_RELEASE_LOST: u32 = WM_APP;
+/// Carries the new key's virtual key in its WPARAM.
+const WM_SET_KEY: u32 = WM_APP + 1;
 
 thread_local! {
     static STATE: RefCell<Option<(KeyTracker, Sender)>> = const { RefCell::new(None) };
@@ -36,13 +38,26 @@ impl Hook {
             let _ = sender.send(hook.map(|_| GetCurrentThreadId()));
             let mut message = MSG::default();
             while installed && GetMessageW(&mut message, None, 0, 0).as_bool() {
-                if message.message == WM_RELEASE_LOST {
-                    with_state(|tracker, _| tracker.release_lost());
+                match message.message {
+                    WM_RELEASE_LOST => with_state(|tracker, _| tracker.release_lost()),
+                    WM_SET_KEY => {
+                        let key = DictationKey::ALL
+                            .into_iter()
+                            .find(|key| key.virtual_key() as usize == message.wParam.0)
+                            .expect("sent by `set_key`");
+                        with_state(|tracker, _| *tracker = KeyTracker::new(key));
+                    }
+                    _ => {}
                 }
             }
         });
         let thread_id = started.recv().expect("the hook thread reports its start")?;
         Ok(Self { thread_id })
+    }
+
+    pub fn set_key(&self, key: DictationKey) {
+        let key = WPARAM(key.virtual_key() as usize);
+        let _ = unsafe { PostThreadMessageW(self.thread_id, WM_SET_KEY, key, LPARAM(0)) };
     }
 
     /// Forgets the held key, whose release went unseen.

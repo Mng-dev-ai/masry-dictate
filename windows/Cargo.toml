@@ -9,7 +9,7 @@ flate2 = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-time = { version = "0.3", features = ["formatting", "macros"] }
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
 unicode-normalization = "0.1"
 unicode-segmentation = "1.14"
@@ -18,7 +18,9 @@ uuid = { version = "1.30", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_Media_Multimedia",
@@ -29,12 +31,17 @@ windows = { version = "0.101", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_Registry",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_Variant",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_RichEdit",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

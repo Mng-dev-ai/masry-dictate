@@ -14,16 +14,18 @@ use windows::core::{HSTRING, PCWSTR, Result};
 /// The tray icon's messages; the low word of LPARAM is what happened to it.
 pub const WM_TRAY: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
-const ICON_RESOURCE: PCWSTR = PCWSTR(1 as _);
+pub const ICON_RESOURCE: PCWSTR = PCWSTR(1 as _);
 const ERROR_LENGTH: usize = 60;
 
 const RETRY: usize = 1;
 const COPY_ERROR: usize = 2;
-const QUIT: usize = 3;
+const SETTINGS: usize = 3;
+const QUIT: usize = 4;
 
 pub enum Command {
     Retry,
     CopyError,
+    Settings,
     Quit,
 }
 
@@ -119,7 +121,7 @@ pub fn show_menu(window: HWND, state: &MenuState) -> Option<Command> {
             add(COPY_ERROR, &format!("Last error: {}", error.chars().take(ERROR_LENGTH).collect::<String>()));
         }
         separate();
-        add(0, "Settings…");
+        add(SETTINGS, "Settings…");
         add(QUIT, "Quit");
 
         let mut pointer = POINT::default();
@@ -135,6 +137,7 @@ pub fn show_menu(window: HWND, state: &MenuState) -> Option<Command> {
     match chosen {
         RETRY => Some(Command::Retry),
         COPY_ERROR => Some(Command::CopyError),
+        SETTINGS => Some(Command::Settings),
         QUIT => Some(Command::Quit),
         _ => None,
     }

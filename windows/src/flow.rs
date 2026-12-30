@@ -197,6 +197,11 @@ impl Flow {
         }
     }
 
+    /// Applies from the next press.
+    pub fn set_key(&mut self, key: DictationKey) {
+        self.key = key;
+    }
+
     pub fn key_is_down(&self) -> bool {
         self.key_is_down
     }
@@ -226,11 +231,17 @@ impl Flow {
     /// The status line of the menu and the tray tooltip.
     pub fn status(&self) -> String {
         match &self.model {
+            ModelStatus::Ready if self.recording.is_some() => "Listening…".to_string(),
+            ModelStatus::Ready if !self.jobs.is_empty() => Indicator::Transcribing.text(),
+            _ => self.model_status(),
+        }
+    }
+
+    pub fn model_status(&self) -> String {
+        match &self.model {
             ModelStatus::Downloading { percent } => Notice::Downloading { percent: *percent }.text(),
             ModelStatus::DownloadFailed(message) | ModelStatus::LoadFailed(message) => message.clone(),
             ModelStatus::Loading => Notice::Loading.text(),
-            ModelStatus::Ready if self.recording.is_some() => "Listening…".to_string(),
-            ModelStatus::Ready if !self.jobs.is_empty() => Indicator::Transcribing.text(),
             ModelStatus::Ready => "Ready".to_string(),
         }
     }

@@ -12,6 +12,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const REVISION: &str = "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_THREADS: usize = 4;
 
 const RECOGNIZER: ModelFile = ModelFile {
@@ -73,7 +74,7 @@ impl ModelFile {
         copy(
             download,
             packed,
-            |error| format!("The download was interrupted: {error}"),
+            |error| format!("The model server can't be reached: {error}"),
             |chunk| {
                 hasher.update(chunk);
                 size += chunk.len() as u64;
@@ -123,7 +124,12 @@ pub fn is_downloaded(directory: &Path) -> bool {
 pub fn download(directory: &Path, mut progress: impl FnMut(u8)) -> Result<(), String> {
     fs::create_dir_all(directory).map_err(|error| storage_error(&error))?;
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
-    let agent: Agent = Agent::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).tls_config(tls).build().into();
+    let agent: Agent = Agent::config_builder()
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_per_read(Some(READ_TIMEOUT))
+        .tls_config(tls)
+        .build()
+        .into();
     let total: u64 = FILES.iter().map(|file| file.size).sum();
     let mut done = 0;
     let mut shown = 0;

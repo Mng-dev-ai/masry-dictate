@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import wave
+import winreg
 import winsound
 from ctypes import wintypes
 from pathlib import Path
@@ -30,7 +31,17 @@ SETTINGS = DATA / "Settings.json"
 WEATHER = "الجو جميل اليوم في مدينة القاهرة"
 SCHOOL_HEARD = "ذهب الولد إلى المدرسة في الصباح"
 SCHOOL_CORRECTED = "ذهب الولد إلى الجامعة في الصباح"
-DICTIONARY = {"الجامعة": ["المدرسة"]}
+DICTIONARY = {"الجامعة": ["المدرسة"], ".NET": ["دوت نت"], "C++": ["سي بلس بلس", "C plus"], "أحمد": ["Ahmed"]}
+ADDED_WORD, ADDED_SPELLING = "رائع", "جميل"
+WEATHER_CORRECTED = WEATHER.replace(ADDED_SPELLING, ADDED_WORD)
+MIXED = "افتح AgentRove، وشوف"
+GREETING, GREETING_TYPED = "قال أحمد: مَرْحَبًا بيكم!", "مرحبا"
+PARAGRAPH = " ".join([
+    "النهارده الصبح نزلت أشتري عيش من الفرن اللي على أول الشارع، وبعدين قابلت أحمد وقعدنا نتكلم شوية عن الشغل.",
+    "قال لي إن الفريق هينقل المشروع على .NET السنة الجاية، وإن الاجتماع الجديد يوم الأحد الساعة 10:30 (مش 11).",
+    "سألته: وهنعمل إيه في الكود القديم المكتوب بلغة C++؟ رد وقال إننا هنسيبه زي ما هو لحد ما نخلص.",
+])
+SEEDED_HISTORY = [GREETING, MIXED, PARAGRAPH]
 CLIPBOARD_TEXT = "نص المستخدم user text"
 CLIPBOARD_HTML = (
     b"Version:0.9\r\nStartHTML:00000071\r\nEndHTML:00000126\r\nStartFragment:00000071\r\nEndFragment:00000126\r\n"
@@ -40,7 +51,32 @@ CLIPBOARD_HTML = (
 MAIN_CLASS = "MasryDictate"
 INDICATOR_CLASS = "MasryDictateIndicator"
 MENU_CLASS = "#32768"
+DIALOG_CLASS = "#32770"
+SETTINGS_TITLE = "Masry Dictate Settings"
+CLEAR_TITLE = "Clear all history?"
+GENERAL, DICTIONARY_PAGE, HISTORY_PAGE = range(3)
+TABS = 1000
+KEY_LIST, MICROPHONE_LIST, START_AT_LOGIN = 1101, 1102, 1104
+WORD_LIST, NEW_WORD, WORD_FIELD, SAVE_WORD, SPELLING_FIELD = 1201, 1202, 1203, 1207, 1210
+SEARCH_FIELD, CLEAR_HISTORY, HISTORY_LIST, FULL_TEXT, COPY_TEXT = 1301, 1303, 1304, 1305, 1306
+OK_BUTTON = 1
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+MISSING_MICROPHONE = "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"
+WM_CLOSE = 0x0010
 WM_GETTEXT = 0x000D
+BM_GETCHECK = 0x00F0
+CB_GETCOUNT = 0x0146
+CB_GETCURSEL = 0x0147
+CB_GETLBTEXT = 0x0148
+LVM_GETITEMCOUNT = 0x1004
+MOUSEEVENTF_LEFTDOWN = 2
+MOUSEEVENTF_LEFTUP = 4
+KEYEVENTF_UNICODE = 4
+VK_RETURN = 0x0D
+VK_HOME = 0x24
+VK_RIGHT = 0x27
+VK_DOWN = 0x28
+VK_RMENU = 0xA5
 WM_CONTEXTMENU = 0x007B
 WM_TRAY = 0x8001
 MN_GETHMENU = 0x01E1
@@ -86,6 +122,9 @@ user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPVOID]
 user32.SendMessageW.restype = ctypes.c_ssize_t
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.GetDlgCtrlID.argtypes = [wintypes.HWND]
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.IsWindowEnabled.argtypes = [wintypes.HWND]
 user32.GetMenuItemCount.argtypes = [wintypes.HMENU]
 user32.GetMenuStringW.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
 user32.OpenClipboard.argtypes = [wintypes.HWND]
@@ -132,7 +171,7 @@ def passed(step, evidence):
 
 def send_key(virtual_key, down):
     flags = 0 if down else KEYEVENTF_KEYUP
-    if virtual_key == VK_RCONTROL:
+    if virtual_key in (VK_RCONTROL, VK_RMENU):
         flags |= KEYEVENTF_EXTENDEDKEY
     event = INPUT(type=1, union=INPUTUNION(ki=KEYBDINPUT(virtual_key, 0, flags, 0, 0)))
     check(user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)))
@@ -141,6 +180,34 @@ def send_key(virtual_key, down):
 def tap(virtual_key):
     send_key(virtual_key, True)
     send_key(virtual_key, False)
+
+
+def type_text(text):
+    units = text.encode("utf-16-le")
+    for unit in (int.from_bytes(units[i:i + 2], "little") for i in range(0, len(units), 2)):
+        for flags in (KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP):
+            event = INPUT(type=1, union=INPUTUNION(ki=KEYBDINPUT(0, unit, flags, 0, 0)))
+            check(user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)))
+        time.sleep(0.02)
+
+
+def click(window, x=None, y=None):
+    """Clicks at an offset from the window's corner, or in its middle."""
+    area = wintypes.RECT()
+    check(user32.GetWindowRect(window, ctypes.byref(area)))
+    user32.SetCursorPos(area.left + x if x else (area.left + area.right) // 2,
+                        area.top + y if y else (area.top + area.bottom) // 2)
+    time.sleep(0.1)
+    user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    time.sleep(0.3)
+
+
+def control_text(control):
+    """The text of a control in another process."""
+    buffer = ctypes.create_unicode_buffer(4096)
+    user32.SendMessageW(control, WM_GETTEXT, 4096, buffer)
+    return buffer.value
 
 
 def text_of(window):
@@ -221,8 +288,22 @@ def history():
 
 
 def running():
+    """How many processes of the app there are."""
     listing = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE.name}"], capture_output=True, text=True)
-    return EXE.name in listing.stdout
+    return listing.stdout.count(EXE.name)
+
+
+def find_dialog(title):
+    return next((w for w in windows_of()
+                 if class_of(w) == DIALOG_CLASS and text_of(w) == title and user32.IsWindowVisible(w)), None)
+
+
+def start_at_login_command():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            return winreg.QueryValueEx(key, NAME)[0]
+    except FileNotFoundError:
+        return None
 
 
 def fingerprints(folder):
@@ -237,6 +318,7 @@ class Desktop:
         self.output = output
         self.notepad = None
         self.editor = None
+        self.key = VK_RCONTROL
 
     def screenshot(self, name):
         ImageGrab.grab().save(self.output / f"{name}.png")
@@ -246,9 +328,9 @@ class Desktop:
         code = subprocess.run(command, timeout=120).returncode
         require(code == 0, f"the installer exited with {code}")
 
-    def launch(self, seconds):
+    def launch(self, seconds, *arguments):
         """Starts the app, waits until it is ready and returns the statuses it went through."""
-        subprocess.Popen([EXE])
+        subprocess.Popen([EXE, *arguments])
         statuses = []
 
         def ready():
@@ -280,16 +362,82 @@ class Desktop:
         wait_for(focused, 10, "Notepad did not come to the foreground")
 
     def notepad_text(self):
-        buffer = ctypes.create_unicode_buffer(4096)
-        user32.SendMessageW(self.editor, WM_GETTEXT, 4096, buffer)
-        return buffer.value
+        return control_text(self.editor)
+
+    def dictate_into_notepad(self, clip, expected, during=lambda: None):
+        """Dictates the clip and returns what Notepad received and how long after key-up."""
+        self.focus_notepad()
+        before = self.notepad_text()
+        self.hold_and_play(clip, during)
+        released = time.monotonic()
+        wait_for(lambda: expected in self.notepad_text()[len(before):], 20,
+                 f"Notepad did not receive {expected!r}")
+        seconds = time.monotonic() - released
+        time.sleep(1)
+        return self.notepad_text()[len(before):], seconds
+
+    def open_settings(self, page):
+        """Opens the Settings window by launching the app again, and one of its tabs."""
+        code = subprocess.run([EXE], timeout=15).returncode
+        require(code == 0, f"a second launch exited with {code}")
+        window = wait_for(lambda: find_dialog(SETTINGS_TITLE), 10, "a second launch did not show Settings")
+        wait_for(lambda: user32.GetForegroundWindow() == window, 5, "Settings did not come to the foreground")
+        click(self.control(TABS), 25, 10)
+        for _ in range(page):
+            tap(VK_RIGHT)
+        first = {GENERAL: KEY_LIST, DICTIONARY_PAGE: WORD_LIST, HISTORY_PAGE: HISTORY_LIST}[page]
+        wait_for(lambda: user32.IsWindowVisible(self.control(first)), 5, f"tab {page} did not open")
+        time.sleep(0.3)
+
+    def close_settings(self):
+        user32.PostMessageW(find_dialog(SETTINGS_TITLE), WM_CLOSE, 0, 0)
+        wait_for(lambda: not find_dialog(SETTINGS_TITLE), 5, "Settings did not close")
+
+    def control(self, number):
+        window = find_dialog(SETTINGS_TITLE)
+        require(window, "the Settings window is not open")
+        return next(w for w in windows_of(window) if user32.GetDlgCtrlID(w) == number)
+
+    def rows(self, number):
+        return user32.SendMessageW(self.control(number), LVM_GETITEMCOUNT, 0, None)
+
+    def select_row(self, number, index):
+        click(self.control(number), 60, 34)
+        tap(VK_HOME)
+        for _ in range(index):
+            tap(VK_DOWN)
+        time.sleep(0.3)
+
+    def options(self, number):
+        window = self.control(number)
+        options = []
+        for index in range(user32.SendMessageW(window, CB_GETCOUNT, 0, None)):
+            buffer = ctypes.create_unicode_buffer(256)
+            user32.SendMessageW(window, CB_GETLBTEXT, index, buffer)
+            options.append(buffer.value)
+        return options
+
+    def choose(self, number, option):
+        """Picks the option containing `option` in a drop-down list, and returns its whole text."""
+        window = self.control(number)
+        options = self.options(number)
+        index = next((i for i, text in enumerate(options) if option in text), None)
+        require(index is not None, f"{option!r} is not among {options}")
+        click(window)
+        tap(VK_HOME)
+        for _ in range(index):
+            tap(VK_DOWN)
+        tap(VK_RETURN)
+        wait_for(lambda: user32.SendMessageW(window, CB_GETCURSEL, 0, None) == index, 5, f"{option!r} was not chosen")
+        time.sleep(0.3)
+        return options[index]
 
     def hold_and_play(self, clip, during):
-        """Holds Right Ctrl while the clip plays, calling `during` in its middle."""
+        """Holds the dictation key while the clip plays, calling `during` in its middle."""
         path = str(self.clips / f"{clip}.wav")
         with wave.open(path) as audio:
             duration = audio.getnframes() / audio.getframerate()
-        send_key(VK_RCONTROL, True)
+        send_key(self.key, True)
         try:
             wait_for(lambda: indicator() == "Listening", 5, "the indicator did not say Listening")
             winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
@@ -298,7 +446,7 @@ class Desktop:
             time.sleep(duration / 2 + 0.5)
         finally:
             winsound.PlaySound(None, 0)
-            send_key(VK_RCONTROL, False)
+            send_key(self.key, False)
 
     def screenshot_listening(self):
         require(indicator() == "Listening", f"the indicator says {indicator()!r} while the key is held")
@@ -307,6 +455,12 @@ class Desktop:
     def run(self):
         DATA.mkdir(parents=True, exist_ok=True)
         SETTINGS.write_text(json.dumps({"dictionary": DICTIONARY}, ensure_ascii=False), "utf-8")
+        with HISTORY.open("w", encoding="utf-8", newline="\n") as file:
+            for day, text in enumerate(SEEDED_HISTORY, 1):
+                entry = {"id": f"00000000-0000-4000-8000-00000000000{day}", "date": f"2026-12-0{day}T09:00:00Z",
+                         "output": text, "transcript": text, "language": None,
+                         "speech": "TelegramMessenger/TinyASR", "translator": None}
+                file.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self.install("install.log")
         require(EXE.exists() and SHORTCUT.exists(), "the program or its shortcut is missing")
         passed("silent install", f"{EXE} and {SHORTCUT} exist")
@@ -315,37 +469,64 @@ class Desktop:
         statuses = self.launch(300)
         require(any(s.startswith("Downloading") for s in statuses), "the app did not download the model")
         passed("first launch", f"ready after {time.monotonic() - started:.1f} s, having downloaded the model")
-        code = subprocess.run([EXE], timeout=10).returncode
-        require(code == 0 and status() == "Ready", f"a second launch exited with {code}")
-        passed("second launch", "it exited and the first is still ready")
+        require(find_dialog(SETTINGS_TITLE), "a launch without --login did not show Settings")
+        self.close_settings()
+        self.open_settings(GENERAL)
+        require(running() == 1 and status() == "Ready", f"{running()} processes run, status {status()!r}")
+        passed("launches show Settings", "the first launch did, and a second one exited and showed it again")
 
+        self.screenshot_settings()
         self.dictate()
         self.interrupt()
         self.correct()
-        self.open_menu()
+        self.open_menu("Right Ctrl")
+        self.add_word()
+        self.search_history()
+        self.clear_history()
+        self.use_right_alt()
+        self.choose_microphone()
+        self.miss_microphone()
+        self.start_at_login()
         self.update()
         self.uninstall()
+
+    def screenshot_settings(self):
+        self.screenshot("settings-general")
+        self.open_settings(DICTIONARY_PAGE)
+        words = sorted(DICTIONARY)
+        for name, word in {"net": ".NET", "arabic": "أحمد"}.items():
+            self.select_row(WORD_LIST, words.index(word))
+            shown = control_text(self.control(WORD_FIELD)), control_text(self.control(SPELLING_FIELD))
+            require(shown == (word, DICTIONARY[word][0]), f"the Dictionary form holds {shown}")
+            self.screenshot(f"settings-dictionary-{name}")
+        self.open_settings(HISTORY_PAGE)
+        require(self.rows(HISTORY_LIST) == len(SEEDED_HISTORY), f"History lists {self.rows(HISTORY_LIST)} entries")
+        for row, (name, text) in enumerate({"paragraph": PARAGRAPH, "mixed": MIXED}.items()):
+            self.select_row(HISTORY_LIST, row)
+            shown = control_text(self.control(FULL_TEXT))
+            require(shown == text, f"History shows {shown!r}")
+            self.screenshot(f"settings-history-{name}")
+        self.close_settings()
+        passed("Settings screenshots", "every tab opened with the seeded entries")
 
     def dictate(self):
         text_format, html_format = clipboard_formats()
         original = {text_format: (CLIPBOARD_TEXT + "\0").encode("utf-16-le"), html_format: CLIPBOARD_HTML}
         set_clipboard(original)
         self.open_notepad()
-        self.hold_and_play("weather", self.screenshot_listening)
-        released = time.monotonic()
-        wait_for(lambda: WEATHER in self.notepad_text(), 20, f"Notepad did not receive {WEATHER!r}")
-        passed("dictation", f"Notepad holds {self.notepad_text()!r} {time.monotonic() - released:.2f} s after key-up")
+        received, seconds = self.dictate_into_notepad("weather", WEATHER, self.screenshot_listening)
+        passed("dictation", f"Notepad received {received!r} {seconds:.2f} s after key-up")
         entries = history()
-        require(len(entries) == 1 and entries[0]["output"] == self.notepad_text(), f"History holds {entries}")
-        passed("history", json.dumps(entries[0], ensure_ascii=False))
-        time.sleep(1)
+        require(len(entries) == len(SEEDED_HISTORY) + 1 and entries[-1]["output"] == received,
+                f"History holds {entries}")
+        passed("history", json.dumps(entries[-1], ensure_ascii=False))
         restored = get_clipboard()
         require(restored and all(restored.get(f, b"").startswith(data) for f, data in original.items()),
                 f"the clipboard holds {restored}")
         passed("clipboard restore", f"{restored}")
 
     def interrupt(self):
-        before = self.notepad_text()
+        before = self.notepad_text(), len(history())
 
         def press_another_key():
             tap(VK_F24)
@@ -354,19 +535,17 @@ class Desktop:
         self.focus_notepad()
         self.hold_and_play("weather", press_another_key)
         time.sleep(3)
-        require(self.notepad_text() == before, f"Notepad changed to {self.notepad_text()!r}")
-        require(len(history()) == 1, f"History has {len(history())} lines")
+        after = self.notepad_text(), len(history())
+        require(after == before, f"Notepad and the number of History lines changed from {before} to {after}")
         passed("interrupted hold", "indicator said Cancelled, Notepad and History are unchanged")
 
     def correct(self):
-        self.focus_notepad()
-        self.hold_and_play("school", lambda: None)
-        wait_for(lambda: SCHOOL_CORRECTED in self.notepad_text(), 20, f"Notepad did not receive {SCHOOL_CORRECTED!r}")
+        self.dictate_into_notepad("school", SCHOOL_CORRECTED)
         entry = history()[-1]
         require(SCHOOL_HEARD in entry["transcript"] and SCHOOL_CORRECTED in entry["output"], f"History holds {entry}")
         passed("dictionary", f"heard {entry['transcript']!r}, pasted {entry['output']!r}")
 
-    def open_menu(self):
+    def open_menu(self, key):
         user32.SetCursorPos(700, 600)
         user32.PostMessageW(find_window(MAIN_CLASS), WM_TRAY, 0, WM_CONTEXTMENU)
         window = wait_for(lambda: find_window(MENU_CLASS, visible=True), 5, "the tray menu did not open")
@@ -377,13 +556,117 @@ class Desktop:
             buffer = ctypes.create_unicode_buffer(256)
             user32.GetMenuStringW(menu, position, buffer, 256, MF_BYPOSITION)
             items.append(buffer.value)
-        self.screenshot("tray-menu")
+        self.screenshot(f"tray-menu-{key.lower().replace(' ', '-')}")
         tap(VK_ESCAPE)
         wait_for(lambda: not find_window(MENU_CLASS, visible=True), 5, "Escape did not close the tray menu")
-        require(items == ["Ready", "Hold right Ctrl and speak", "", "Settings…", "Quit"], f"the menu shows {items}")
+        require(items == ["Ready", f"Hold {key} and speak", "", "Settings…", "Quit"], f"the menu shows {items}")
         passed("tray menu", f"{items}")
 
+    def add_word(self):
+        self.open_settings(DICTIONARY_PAGE)
+        click(self.control(NEW_WORD))
+        click(self.control(WORD_FIELD))
+        type_text(ADDED_WORD)
+        click(self.control(SPELLING_FIELD))
+        type_text(ADDED_SPELLING)
+        self.screenshot("settings-dictionary-new")
+        click(self.control(SAVE_WORD))
+        saved = json.loads(SETTINGS.read_text("utf-8"))["dictionary"]
+        require(saved == DICTIONARY | {ADDED_WORD: [ADDED_SPELLING]}, f"Settings.json holds {saved}")
+        self.close_settings()
+        received, _ = self.dictate_into_notepad("weather", WEATHER_CORRECTED)
+        passed("word added in Settings", f"heard {history()[-1]['transcript']!r}, pasted {received!r}")
+
+    def search_history(self):
+        self.open_settings(HISTORY_PAGE)
+        click(self.control(SEARCH_FIELD))
+        type_text(GREETING_TYPED)
+        wait_for(lambda: self.rows(HISTORY_LIST) == 1, 5, "the search did not leave one entry")
+        self.select_row(HISTORY_LIST, 0)
+        self.screenshot("settings-history-search")
+        click(self.control(COPY_TEXT))
+        copied = get_clipboard()[CF_UNICODETEXT].decode("utf-16-le").partition("\0")[0]
+        require(copied == GREETING, f"Copy put {copied!r} on the clipboard")
+        self.close_settings()
+        passed("history search and Copy", f"{GREETING_TYPED!r} found {copied!r}, copied exactly")
+
+    def clear_history(self):
+        self.open_settings(HISTORY_PAGE)
+        before = self.rows(HISTORY_LIST)
+        require(before == len(history()) > 0, f"History lists {before} entries, the file has {len(history())}")
+        click(self.control(CLEAR_HISTORY))
+        question = wait_for(lambda: find_dialog(CLEAR_TITLE), 5, "Clear All did not ask")
+        self.screenshot("settings-history-clear")
+        click(next(w for w in windows_of(question) if user32.GetDlgCtrlID(w) == OK_BUTTON))
+        wait_for(lambda: self.rows(HISTORY_LIST) == 0, 5, "the list was not emptied")
+        require(not history(), f"the file still holds {history()}")
+        self.close_settings()
+        passed("Clear All", f"{before} entries are gone from the list and the file")
+
+    def use_right_alt(self):
+        self.open_settings(GENERAL)
+        self.choose(KEY_LIST, "Right Alt")
+        self.close_settings()
+        self.key = VK_RMENU
+        received, seconds = self.dictate_into_notepad("school", SCHOOL_CORRECTED)
+        passed("Right Alt dictation", f"Notepad received {received!r} {seconds:.2f} s after key-up")
+        self.open_menu("Right Alt")
+
+    def choose_microphone(self):
+        self.open_settings(GENERAL)
+        name = self.choose(MICROPHONE_LIST, "CABLE")
+        stored = json.loads(SETTINGS.read_text("utf-8"))["microphone"]
+        require(stored and stored.startswith("{0.0.1."), f"Settings.json holds the microphone {stored!r}")
+        self.screenshot("settings-general-microphone")
+        self.close_settings()
+        received, _ = self.dictate_into_notepad("weather", WEATHER_CORRECTED)
+        passed("chosen microphone", f"{name} ({stored}) gave {received!r}")
+
+    def miss_microphone(self):
+        subprocess.run([EXE, "--quit"], check=True, timeout=15)
+        settings = json.loads(SETTINGS.read_text("utf-8"))
+        SETTINGS.write_text(json.dumps(settings | {"microphone": MISSING_MICROPHONE}, ensure_ascii=False), "utf-8")
+        self.launch(60, "--login")
+        require(not find_dialog(SETTINGS_TITLE), "a launch with --login showed Settings")
+        passed("silent launch", "with --login the app was ready without showing Settings")
+
+        self.focus_notepad()
+        before = self.notepad_text(), len(history())
+        send_key(self.key, True)
+        try:
+            wait_for(lambda: indicator() == "Selected microphone isn't connected, see Settings", 5,
+                     "the indicator did not say that the microphone isn't connected")
+            self.screenshot("indicator-microphone")
+            time.sleep(1)
+        finally:
+            send_key(self.key, False)
+        time.sleep(2)
+        after = self.notepad_text(), len(history())
+        require(after == before, f"Notepad and the number of History lines changed from {before} to {after}")
+        self.open_settings(GENERAL)
+        chosen = control_text(self.control(MICROPHONE_LIST))
+        require(chosen == "Selected microphone (not connected)", f"Settings shows the microphone {chosen!r}")
+        self.choose(MICROPHONE_LIST, "System default")
+        self.close_settings()
+        passed("missing microphone", f"the indicator said so, nothing was recorded, and Settings showed {chosen!r}")
+
+        self.dictate_into_notepad("weather", WEATHER_CORRECTED)
+        passed("default microphone again", json.dumps(history()[-1], ensure_ascii=False))
+
+    def start_at_login(self):
+        self.open_settings(GENERAL)
+        box = self.control(START_AT_LOGIN)
+        for expected in (f'"{EXE}" --login', None, f'"{EXE}" --login'):
+            click(box, 8)
+            command = start_at_login_command()
+            require(command == expected, f"the Run value is {command!r}, not {expected!r}")
+            ticked = user32.SendMessageW(box, BM_GETCHECK, 0, None) == 1
+            require(ticked == bool(expected), f"the box is {'ticked' if ticked else 'not ticked'}")
+        self.close_settings()
+        passed("start at login", f"ticking wrote {expected}, unticking removed it, ticking wrote it again")
+
     def update(self):
+        require(history(), "History is empty before the update")
         before = fingerprints(DATA)
         require(running(), "the app is not running before the update")
         self.install("update.log")
@@ -396,14 +679,15 @@ class Desktop:
         passed("relaunch", f"ready after {statuses}")
 
     def uninstall(self):
-        require(running(), "the app is not running before the uninstall")
+        require(running() and history(), "the app is not running or History is empty before the uninstall")
         subprocess.run([PROGRAM / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
         wait_for(lambda: not PROGRAM.exists(), 60, f"{PROGRAM} was not removed")
         require(not running(), "the app still runs after the uninstall")
         require(not SHORTCUT.exists() and not MODELS.exists(), "the shortcut or the Models folder remains")
+        require(start_at_login_command() is None, "the uninstall left the app starting at login")
         left = sorted(file.name for file in DATA.iterdir())
         require(left == [HISTORY.name, SETTINGS.name], f"{DATA} holds {left}")
-        passed("uninstall while running", f"program, shortcut and Models are gone; {left} remain")
+        passed("uninstall while running", f"program, shortcut, Models and start at login are gone; {left} remain")
 
 
 def main():

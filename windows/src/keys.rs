@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const VK_LCONTROL: u32 = 0xA2;
 const VK_RCONTROL: u32 = 0xA3;
@@ -9,7 +9,7 @@ pub const MODIFIERS: [u32; 8] = [0xA0, 0xA1, VK_LCONTROL, VK_RCONTROL, 0xA4, VK_
 const ALT_GR_CONTROL_SCAN: u32 = 0x21D;
 
 /// The key held to dictate.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DictationKey {
     #[default]
@@ -18,11 +18,12 @@ pub enum DictationKey {
 }
 
 impl DictationKey {
-    /// The name inside a sentence, as in "Hold right Ctrl and speak".
+    pub const ALL: [Self; 2] = [Self::RightControl, Self::RightAlt];
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::RightControl => "right Ctrl",
-            Self::RightAlt => "right Alt",
+            Self::RightControl => "Right Ctrl",
+            Self::RightAlt => "Right Alt",
         }
     }
 

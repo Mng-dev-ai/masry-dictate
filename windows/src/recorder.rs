@@ -5,6 +5,7 @@ use std::thread;
 
 use masry_dictate::flow::Notice;
 use masry_dictate::level::level;
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
@@ -13,7 +14,9 @@ use windows::Win32::Media::Audio::{
     eConsole,
 };
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
-use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ,
+};
 use windows::Win32::System::Threading::{
     CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
@@ -44,6 +47,40 @@ impl Signal {
 impl Drop for Signal {
     fn drop(&mut self) {
         let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// A capture endpoint, by its stored ID and the name Windows shows.
+pub struct Microphone {
+    pub id: String,
+    pub name: String,
+}
+
+impl Microphone {
+    /// The connected ones, on a thread that has initialized COM.
+    pub fn active() -> Vec<Self> {
+        Self::enumerate().unwrap_or_default()
+    }
+
+    /// The name of the endpoint `id`, which Windows remembers while it isn't connected.
+    pub fn name(id: &str) -> Option<String> {
+        device_name(&unsafe { enumerator().ok()?.GetDevice(&HSTRING::from(id)) }.ok()?).ok()
+    }
+
+    fn enumerate() -> Result<Vec<Self>> {
+        unsafe {
+            let devices = enumerator()?.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+            (0..devices.GetCount()?)
+                .map(|index| {
+                    let device = devices.Item(index)?;
+                    let id = device.GetId()?;
+                    let microphone = id.to_string().map(|id| (id, device_name(&device)));
+                    CoTaskMemFree(Some(id.0.cast()));
+                    let (id, name) = microphone?;
+                    Ok(Self { id, name: name? })
+                })
+                .collect()
+        }
     }
 }
 
@@ -154,11 +191,18 @@ impl Stream {
     }
 }
 
+fn enumerator() -> Result<IMMDeviceEnumerator> {
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+}
+
+fn device_name(device: &IMMDevice) -> Result<String> {
+    Ok(unsafe { device.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)? }.to_string())
+}
+
 fn open(microphone: Option<String>) -> std::result::Result<Stream, Notice> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|_| Notice::MicrophoneFailed)?;
+        let enumerator = enumerator().map_err(|_| Notice::MicrophoneFailed)?;
         let device = match microphone {
             Some(id) => enumerator
                 .GetDevice(&HSTRING::from(id))
