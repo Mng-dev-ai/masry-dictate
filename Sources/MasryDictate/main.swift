@@ -90,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         state.onSelectTarget = { [weak self] in self?.selectTarget($0) }
         state.onSelectDictationKey = { [weak self] in self?.selectDictationKey($0) }
         state.dictationKey = preferences.dictationKey
+        state.onSetDictionary = { [weak self] in self?.setDictionary($0) }
+        state.dictionary = preferences.dictionary
         state.onSetOpenAtLogin = { [weak self] in self?.setOpenAtLogin($0) }
         state.onAllowMicrophone = recorder.requestAccess
         state.onOpenMicrophoneSettings = { Self.openPrivacyPane("Privacy_Microphone") }
@@ -97,8 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         state.onCopy = { [weak self] in self?.copy($0) }
         state.onClearHistory = { [weak self] in self?.history.clear() }
         flow.dictate = { [weak self] audio, target in
-            guard case .ready(let dictation) = self?.models else { throw AppError("Models are not loaded") }
-            return try await dictation.dictate(audio, target: target)
+            guard let self, case .ready(let dictation) = self.models else { throw AppError("Models are not loaded") }
+            return try await dictation.dictate(audio, target: target, dictionary: self.preferences.dictionary)
         }
         flow.onDeliver = { [weak self] in self?.history.append($0) }
         flow.onChange = { [weak self] in self?.refreshStatus() }
@@ -270,6 +272,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.state.dictationKey = key
         hotKey?.key = key
         flow.key = key
+    }
+
+    private func setDictionary(_ dictionary: [String: [String]]) {
+        preferences.dictionary = dictionary
+        settings.state.dictionary = dictionary
     }
 
     private func prepareModels() async {

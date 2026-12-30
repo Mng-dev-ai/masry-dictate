@@ -55,8 +55,11 @@ public actor Dictation {
         Memory.clearCache()
     }
 
-    /// Transcribes Egyptian Arabic speech, then translates it unless `target` is nil or there is no translator.
-    public func dictate(_ audio: URL, target: String?) async throws -> DictationResult {
+    /// Transcribes Egyptian Arabic speech and corrects it with the personal dictionary, then translates it unless
+    /// `target` is nil or there is no translator.
+    public func dictate(_ audio: URL, target: String?, dictionary: [String: [String]]) async throws
+        -> DictationResult
+    {
         let transcript: String
         switch asr {
         case .mlx(let model):
@@ -65,7 +68,8 @@ public actor Dictation {
         case .tinyASR(let model):
             transcript = try model.transcribe(audio)
         }
-        let arabic = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let heard = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let arabic = corrected(heard, with: dictionary)
         guard let target, !arabic.isEmpty else { return DictationResult(transcript: arabic, translation: nil) }
         return DictationResult(transcript: arabic, translation: try await translate(arabic, to: target))
     }

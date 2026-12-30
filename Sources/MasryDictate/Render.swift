@@ -251,6 +251,12 @@ enum Render {
                 $0.rowErrors[nile12B] = .download("The request timed out.")
                 $0.rowErrors[nile8Bit] = .load("Not enough memory to load the model: needed 6.6 GB, available 3.1 GB.")
             }),
+            ("dictionary-empty", .dictionary, { _ in }),
+            ("dictionary-entries", .dictionary, {
+                $0.dictionary = [
+                    "AgentRove": ["ايجنت روف", "اجنت روف"], "مصر الجديدة": ["مصر الجديده"], "C++": [],
+                ]
+            }),
             ("history-empty", .history, { _ in }),
         ] + DictationKey.allCases.map { key in
             ("general-key-\(key.rawValue)", .general, { $0.dictationKey = key })
