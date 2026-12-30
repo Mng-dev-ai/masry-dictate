@@ -1,0 +1,39 @@
+name: Spike windows translate variants
+on:
+  push:
+    branches: [spike/windows-translate]
+    paths: ["spike/windows-translate/variants/**", .github/workflows/spike-windows-translate-variants.yml]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q torch transformers accelerate --extra-index-url https://download.pytorch.org/whl/cpu
+      - run: python spike/windows-translate/variants/reference.py eval/sentences.txt
+  variants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - quant: Q8_0
+            sha: 4f9742a67c3443c2fedbccd4520dc63dd79fe5fa0e66b4c6ec17d930611111cf
+          - quant: Q4_K_M
+            sha: 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL https://github.com/ggml-org/llama.cpp/releases/download/b13842/llama-b13842-bin-ubuntu-x64.tar.gz -o l.tgz
+          echo "77d2cc20229571c4cbd219449eff19c3e3cd19bb414bff5e78327c066fbe22f4  l.tgz" | sha256sum -c
+          mkdir bin && tar xzf l.tgz -C bin --strip-components=1
+          curl -fsSL --retry 5 -o model.gguf https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.${{ matrix.quant }}.gguf
+          echo "${{ matrix.sha }}  model.gguf" | sha256sum -c
+          run() { python3 spike/windows-translate/variants/server.py bin/llama-server model.gguf eval/sentences.txt "$@"; }
+          run "one BOS" ""
+          run "two BOS" "<bos>"
+          run "no rope scaling" "" --rope-scaling none --rope-freq-scale 1
+          run "two BOS, no rope scaling" "<bos>" --rope-scaling none --rope-freq-scale 1
