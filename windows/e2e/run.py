@@ -72,8 +72,13 @@ MODEL_NAME, MODEL_STATE, MODEL_ACTION, DELETE_MODEL = 1411, 1413, 1416, 1417
 MICROPHONE_ACCESS, MICROPHONE_CONNECTION = 1501, 1502
 MODEL_MISSING = "Speech model needed"
 OK_BUTTON = 1
-# The switch "Let desktop apps access your microphone" of the Windows settings.
-CONSENT_KEY = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged"
+CONSENT_KEY = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+# The microphone switches in the Windows settings.
+CONSENTS = {
+    "the switch for the PC": (winreg.HKEY_LOCAL_MACHINE, CONSENT_KEY),
+    "the user's switch": (winreg.HKEY_CURRENT_USER, CONSENT_KEY),
+    "the switch for desktop apps": (winreg.HKEY_CURRENT_USER, CONSENT_KEY + r"\NonPackaged"),
+}
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 # An ARM runner shows the full-screen privacy page of a first sign-in and a prompt to install WSL.
 INTERRUPTING_PROGRAMS = ["WWAHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe", "wsl.exe"]
@@ -740,43 +745,36 @@ class Desktop:
         passed("Download again", f"ready after {statuses}")
 
     def block_microphone(self):
-        """Diagnosis: which switches does Windows enforce?"""
-        parent = CONSENT_KEY.rpartition("\\")[0]
-        user, machine = winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE
-        for root, path in ((machine, parent), (user, parent), (user, CONSENT_KEY)):
-            try:
-                with winreg.OpenKey(root, path) as key:
-                    print("consent", path[-30:], winreg.QueryValueEx(key, "Value"), flush=True)
-            except OSError as error:
-                print("consent", path[-30:], error, flush=True)
+        """Turns off each Windows switch for the microphone, dictates, and turns it on again."""
+        for name, (root, path) in CONSENTS.items():
+            self.open_settings(PERMISSIONS)
+            with winreg.OpenKey(root, path, 0, winreg.KEY_SET_VALUE) as key:
+                try:
+                    self.set_consent(key, "Deny")
+                    access = self.control(MICROPHONE_ACCESS)
+                    wait_for(lambda: control_text(access) == "Not allowed", 5, f"{name}: Permissions said Allowed")
+                    self.screenshot("settings-permissions-blocked")
+                    self.close_settings()
+                    blocked = status()
+                    send_key(self.key, True)
+                    time.sleep(1.5)
+                    notice = indicator() or ""
+                    send_key(self.key, False)
+                finally:
+                    self.set_consent(key, "Allow")
+            require(blocked == "Microphone access needed", f"{name}: the status is {blocked!r}")
+            require(notice.startswith("Microphone blocked"), f"{name}: the indicator says {notice!r}")
+            self.open_settings(PERMISSIONS)
+            wait_for(lambda: control_text(self.control(MICROPHONE_ACCESS)) == "Allowed", 5,
+                     f"{name}: Permissions did not say Allowed again")
+            self.close_settings()
+            passed(f"microphone blocked by {name}", f"status {blocked!r}, indicator {notice!r}, then Allowed again")
 
-        def write(root, path, value):
-            with winreg.CreateKeyEx(root, path, 0, winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as key:
-                winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, value)
-
-        for name, keys, service in [
-            ("user", [(user, parent)], None), ("machine", [(machine, parent)], None),
-            ("desktop + camsvc", [(user, CONSENT_KEY)], "camsvc"),
-            ("user + camsvc", [(user, parent)], "camsvc"), ("machine + camsvc", [(machine, parent)], "camsvc"),
-            ("all + Audiosrv", [(user, CONSENT_KEY), (user, parent), (machine, parent)], "Audiosrv"),
-        ]:
-            for key in keys:
-                write(*key, "Deny")
-            if service:
-                command = f"Restart-Service {service} -Force; Get-Service {service}"
-                result = subprocess.run(["powershell", "-c", command], capture_output=True, text=True)
-                print(result.stdout.split()[-3:], result.stderr[:200], flush=True)
-            time.sleep(1)
-            focus(self.notepad, "Notepad")
-            send_key(self.key, True)
-            time.sleep(1.5)
-            notice = indicator()
-            send_key(self.key, False)
-            print("blocked by", name, ":", status(), "|", notice, flush=True)
-            for key in keys:
-                write(*key, "Allow")
-            time.sleep(3)
-        raise Failure("diagnosis done")
+    def set_consent(self, key, value):
+        winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, value)
+        # The audio service only learns of a change made in the Settings app of Windows, or when it starts.
+        subprocess.run(["powershell", "-Command", "Restart-Service Audiosrv -Force"], check=True)
+        time.sleep(2)
 
     def add_word(self):
         self.open_settings(DICTIONARY_PAGE)
