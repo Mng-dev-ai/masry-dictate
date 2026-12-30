@@ -1,0 +1,80 @@
+# Masry Dictate for Windows (beta)
+
+Dictation for Egyptian Arabic in any Windows app: hold a key, speak, let go, and the text is pasted at the cursor. Speech
+is recognized on your PC by [tinyasr](https://github.com/dkaraush/tinyasr). No audio or text leaves it; the only network
+use is the download of the speech model.
+
+It needs a 64-bit PC with Windows 10 or 11.
+
+## Install
+
+1. Download `Masry-Dictate-Setup-….exe` from the [releases](https://github.com/Mng-dev-ai/masry-dictate/releases) (look
+   for "Masry Dictate for Windows") and open it.
+2. The installer isn't signed, so SmartScreen shows "Windows protected your PC". Click **More info**, then
+   **Run anyway**. If Smart App Control is on, it blocks the installer and there is no way around it.
+3. Follow the installer. It installs for your user only and needs no administrator rights.
+4. On first start the app downloads the speech model (33 MB) and shows its Settings window. If the download fails, click
+   **Retry** there.
+
+## Use
+
+- **Dictate:** click into a text field, hold **Right Ctrl**, speak, and let go. An indicator at the bottom of the screen
+  shows when it listens. Pressing another key while holding cancels, so shortcuts still work.
+- **Settings:** click the icon in the taskbar and choose **Settings…**, or start the app again.
+  - **General:** the dictation key (**Right Ctrl** or **Right Alt**), the microphone, start at login and the speech
+    model. If the microphone doesn't work, the link there opens Windows' microphone privacy settings.
+  - **Dictionary:** words the speech model gets wrong, each with the spellings to replace. Matching is exact.
+  - **History:** every dictation, with search and copy. **Clear All** deletes them.
+
+If the app in front changed while the text was being recognized, the text is copied instead and the indicator says so.
+
+### Limits
+
+- After pasting, the clipboard gets back what it held as text, HTML, RTF, an image (bitmap or PNG) or copied files. Any
+  other format is lost.
+- Dictation does nothing while an app that runs as administrator is in front: Windows hides the keyboard from the app.
+- On keyboard layouts where Right Alt is AltGr, choosing it as the dictation key means that holding it to type a character
+  starts a recording, which the character's key then cancels.
+
+## Your data
+
+| What | Where | After uninstalling |
+| --- | --- | --- |
+| Settings and dictionary | `%LOCALAPPDATA%\Masry Dictate\Settings.json` | kept |
+| History | `%LOCALAPPDATA%\Masry Dictate\History.jsonl` | kept |
+| Speech model | `%LOCALAPPDATA%\Masry Dictate\Models` | removed |
+
+Settings that can't be read are set aside as `Settings.damaged.json`. Uninstalling also stops the app from starting at
+login. Updating is installing a newer version over the old one; it keeps everything.
+
+## What was tested
+
+Every change is tested by GitHub Actions, which installs the app on two virtual machines and drives it with injected keys
+and mouse clicks ([`e2e/run.py`](e2e/run.py)): dictation with both keys, the clipboard, the Settings window, updating and
+uninstalling. The microphone is a virtual audio cable that plays synthesized Arabic.
+
+| Machine | Notepad | Text pasted after letting go of the key, for a clip of 4.7 s |
+| --- | --- | --- |
+| Windows Server 2025, x64 | classic | about 0.3 s |
+| Windows 11 on ARM, running the x64 app under emulation | from the Store | about 1 s |
+
+Not tested: a real microphone or keyboard, Bluetooth headsets, Windows 10, keyboard layouts with AltGr, and screens scaled
+above 100%.
+
+## Left for later
+
+Translation, resuming a stopped download, dark mode, automatic updates, a native ARM64 build and code signing.
+
+## Build
+
+On Windows with [Rust](https://rustup.rs), the Visual Studio C++ build tools and [Inno Setup 6](https://jrsoftware.org/isinfo.php),
+from this folder:
+
+```powershell
+cargo test --lib
+cargo build --release
+```
+
+The steps that collect the licences and build the installer are in
+[`windows.yml`](../.github/workflows/windows.yml), which runs on every pull request and keeps the installer as an artifact.
+Its manual run publishes that installer as a prerelease when `publish` is ticked.
