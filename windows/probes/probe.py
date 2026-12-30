@@ -212,6 +212,7 @@ def desktop(output, *command):
     from PIL import ImageGrab
 
     session()
+    subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"])
     subprocess.Popen(command)
     notepad = None
     deadline = time.time() + 30
@@ -222,13 +223,16 @@ def desktop(output, *command):
         sys.exit("Notepad window not found")
     time.sleep(3)
     print("notepad:", describe(notepad))
-    send_key(VK_ESCAPE)
-    send_key(VK_ESCAPE, flags=KEYEVENTF_KEYUP)
-    time.sleep(1)
-    print("SetForegroundWindow:", user32.SetForegroundWindow(notepad))
-    time.sleep(1)
-    foreground = user32.GetForegroundWindow()
-    print("foreground:", describe(foreground))
+    for _ in range(5):
+        send_key(VK_ESCAPE)
+        send_key(VK_ESCAPE, flags=KEYEVENTF_KEYUP)
+        time.sleep(1)
+        print("SetForegroundWindow:", user32.SetForegroundWindow(notepad))
+        time.sleep(1)
+        foreground = user32.GetForegroundWindow()
+        print("foreground:", describe(foreground))
+        if foreground == notepad:
+            break
     if foreground != notepad:
         ImageGrab.grab().save(output)
         sys.exit("Notepad is not in the foreground")
@@ -267,7 +271,6 @@ def desktop(output, *command):
     screenshot.save(output)
     print("screenshot:", screenshot.size, "extrema:", screenshot.getextrema(),
           "colours:", len(screenshot.getcolors(1 << 24)))
-    subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"])
 
 
 def hook_listen(seconds):
