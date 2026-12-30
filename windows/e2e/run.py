@@ -61,8 +61,10 @@ WORD_LIST, NEW_WORD, WORD_FIELD, SAVE_WORD, SPELLING_FIELD = 1201, 1202, 1203, 1
 SEARCH_FIELD, CLEAR_HISTORY, HISTORY_LIST, FULL_TEXT, COPY_TEXT = 1301, 1303, 1304, 1305, 1306
 OK_BUTTON = 1
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-# The full-screen privacy page of a first sign-in, which an ARM runner shows.
-SIGN_IN_PROGRAMS = ["WWAHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe"]
+# An ARM runner shows the full-screen privacy page of a first sign-in and a prompt to install WSL.
+INTERRUPTING_PROGRAMS = ["WWAHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe", "wsl.exe"]
+# The classic Notepad's text field and the one of the Store's.
+EDITOR_CLASSES = ["Edit", "RichEditD2DPT"]
 MISSING_MICROPHONE = "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"
 WM_CLOSE = 0x0010
 WM_GETTEXT = 0x000D
@@ -365,7 +367,9 @@ class Desktop:
     def open_notepad(self):
         subprocess.Popen(["notepad.exe"])
         self.notepad = wait_for(lambda: find_window("Notepad", visible=True), 30, "Notepad did not open")
-        self.editor = next(w for w in windows_of(self.notepad) if class_of(w) == "Edit")
+        self.editor = wait_for(
+            lambda: next((w for w in windows_of(self.notepad) if class_of(w) in EDITOR_CLASSES), None),
+            30, "Notepad did not show its text field")
 
     def notepad_text(self):
         return control_text(self.editor)
@@ -459,7 +463,7 @@ class Desktop:
         self.screenshot("indicator-listening")
 
     def run(self):
-        for program in SIGN_IN_PROGRAMS:
+        for program in INTERRUPTING_PROGRAMS:
             subprocess.run(["taskkill", "/F", "/IM", program], capture_output=True)
         DATA.mkdir(parents=True, exist_ok=True)
         SETTINGS.write_text(json.dumps({"dictionary": DICTIONARY}, ensure_ascii=False), "utf-8")
@@ -523,7 +527,7 @@ class Desktop:
         set_clipboard(original)
         self.open_notepad()
         received, seconds = self.dictate_into_notepad("weather", WEATHER, self.screenshot_listening)
-        passed("dictation", f"Notepad received {received!r} {seconds:.2f} s after key-up")
+        passed("dictation", f"Notepad ({class_of(self.editor)}) received {received!r} {seconds:.2f} s after key-up")
         entries = history()
         require(len(entries) == len(SEEDED_HISTORY) + 1 and entries[-1]["output"] == received,
                 f"History holds {entries}")
