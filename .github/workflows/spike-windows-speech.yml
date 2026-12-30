@@ -156,6 +156,7 @@ jobs:
           done
       - name: Transcribe
         run: |
+          powershell -c "(Get-CimInstance Win32_Processor).Name"
           python spike/llama_server.py llama/llama-server.exe ${{ matrix.model.name }}-Q8_0.gguf mmproj-${{ matrix.model.name }}-Q8_0.gguf clips/*.wav
           grep -iE 'system_info|load_backend|encode|error' llama-server.log | head -20 || true
       - name: The Arabic model, which llama.cpp has no graph for
@@ -172,6 +173,8 @@ jobs:
       matrix:
         features: ["llama", "llama,shared"]
     name: linked with llama.cpp (${{ matrix.features }})
+    env:
+      LLAMA_STATIC_CRT: "1"
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
