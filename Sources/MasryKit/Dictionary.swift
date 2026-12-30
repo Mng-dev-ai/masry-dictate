@@ -58,12 +58,12 @@ public func saving(
 }
 
 /// Whether a word can start or end next to `neighbour`, the index just outside it, with `step` pointing away from it.
-/// An apostrophe or hyphen that joins it to another word character is no boundary.
+/// An apostrophe or hyphen between two word characters joins them, so it is no boundary.
 private func isBoundary(in text: [Character], neighbour: Int, step: Int) -> Bool {
     guard text.indices.contains(neighbour) else { return true }
     if isWordCharacter(text[neighbour]) { return false }
     guard "'’-".contains(text[neighbour]), text.indices.contains(neighbour + step) else { return true }
-    return !isWordCharacter(text[neighbour + step])
+    return !(isWordCharacter(text[neighbour - step]) && isWordCharacter(text[neighbour + step]))
 }
 
 private func isWordCharacter(_ character: Character) -> Bool {

@@ -12,6 +12,8 @@ import Testing
     #expect(corrected("send an e-mail", with: english) == "send an e-mail")
     #expect(corrected("I can't", with: english) == "I can't")
     #expect(corrected("I can't, but can called", with: english) == "I can't, but Kan called")
+    #expect(corrected("C++-based", with: ["C++": [], "See": ["C"]]) == "C++-based")
+    #expect(corrected("non-.NET", with: [".NET": [], "شبكة": ["NET"]]) == "non-.NET")
 }
 
 @Test func theLongestFormWinsAndReplacedTextIsNotScannedAgain() {
