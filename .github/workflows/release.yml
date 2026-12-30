@@ -24,6 +24,16 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_27.app
 
+      - name: Install Rust
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          command -v rustup || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          rustup toolchain install 1.101.0 --profile minimal --target aarch64-apple-darwin
+          rustup default 1.101.0
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc -Vv
+          cargo -V
+
       - name: Import Developer ID certificate
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}

@@ -84,7 +84,7 @@ enum Render {
                     transcript: transcript,
                     translation: translated ? Array(repeating: english, count: repeats).joined(separator: " ") : nil
                 ),
-                target: "English", speech: SpeechModel.catalog[0].repo, translator: TranslatorModel.catalog[2].repo
+                target: "English", speech: SpeechModel.cohereNano.repo, translator: TranslatorModel.catalog[2].repo
             )
         }
     }
@@ -105,7 +105,7 @@ enum Render {
         return dated.map { date, transcript, translation in
             HistoryEntry(
                 id: UUID(), date: date, result: DictationResult(transcript: transcript, translation: translation),
-                target: "English", speech: SpeechModel.catalog[0].repo, translator: TranslatorModel.catalog[2].repo
+                target: "English", speech: SpeechModel.cohereNano.repo, translator: TranslatorModel.catalog[2].repo
             )
         }
     }
@@ -164,8 +164,8 @@ enum Render {
     }
 
     private static func writeSettings(to directory: URL) throws {
-        let nano = SpeechModel.catalog[0].repo
-        let transcribe2 = SpeechModel.catalog[1].repo
+        let nano = SpeechModel.cohereNano.repo
+        let transcribe2 = SpeechModel.cohereTranscribe2.repo
         let nile12B = TranslatorModel.catalog[0].repo
         let nile8Bit = TranslatorModel.catalog[1].repo
         let nile4Bit = TranslatorModel.catalog[2].repo
@@ -217,7 +217,7 @@ enum Render {
             ("models-downloading", .models, {
                 firstRun($0)
                 $0.models = .downloading(fraction: 0.42)
-                $0.download = .init(repo: nano, fraction: 0.42)
+                $0.download = .init(repo: SpeechModel.tinyASRArabic.repo, fraction: 0.42)
             }),
             ("models-download-failed", .models, {
                 $0.rowErrors[transcribe2] = .download("The network connection was lost.")

@@ -283,7 +283,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.state.storedTarget = preferences.target
         let speech = SpeechModel.catalog.map(\.repo).filter { settings.state.downloaded[$0] != nil }
         if let repo = speech.first(where: { $0 == preferences.speech }) ?? speech.first {
-            await loadModels(speech: repo, at: settings.state.downloaded[repo]!)
+            await loadModels(
+                speech: repo, at: settings.state.downloaded[repo]!, storeChoice: preferences.speech == nil)
         } else {
             models = .needsDownload
             refreshStatus()
@@ -294,8 +295,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SpeechModel.catalog.contains { $0.repo == repo }
     }
 
-    /// Loads the speech model, then the stored translator if it is downloaded. A failure is shown on the model's row.
-    private func loadModels(speech repo: String, at folder: URL) async {
+    /// Loads the speech model, storing it as the chosen one if `storeChoice`, then the stored translator if it is
+    /// downloaded. A failure is shown on the model's row.
+    private func loadModels(speech repo: String, at folder: URL, storeChoice: Bool) async {
         models = .loading
         settings.state.rowErrors[repo] = nil
         settings.state.switching = repo
@@ -303,7 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             let dictation = try await Dictation(speech: folder)
             settings.state.speechInUse = repo
-            preferences.speech = repo
+            if storeChoice { preferences.speech = repo }
             settings.state.switching = nil
             if let translator = preferences.translatorToLoad(downloaded: Set(settings.state.downloaded.keys)) {
                 await use(translator, at: settings.state.downloaded[translator]!, in: dictation)
@@ -380,7 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if case .failed = models {
                 models = .loading
                 refreshStatus()
-                Task { await loadModels(speech: repo, at: settings.state.downloaded[repo]!) }
+                Task { await loadModels(speech: repo, at: settings.state.downloaded[repo]!, storeChoice: true) }
             } else {
                 select(repo)
             }
@@ -420,7 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return refreshStatus()
             }
             settings.state.downloaded[repo] = folder
-            if firstSpeech { await loadModels(speech: repo, at: folder) }
+            if firstSpeech { await loadModels(speech: repo, at: folder, storeChoice: true) }
         }
     }
 
