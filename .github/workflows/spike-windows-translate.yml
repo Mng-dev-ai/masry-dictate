@@ -25,18 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: 4b-q4
-            url: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf
-            sha: 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+          - name: 4b-q5
+            url: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q5_K_M.gguf
+            sha: 63d51673d3b4a46975d8ccd415686bf439443888620ad1dfc0181423c30ce8ef
             cache: true
-          - name: 4b-q8
-            url: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q8_0.gguf
-            sha: 4f9742a67c3443c2fedbccd4520dc63dd79fe5fa0e66b4c6ec17d930611111cf
-            cache: true
-          - name: 12b-q4
-            url: https://huggingface.co/mradermacher/Nile-Chat-12B-GGUF/resolve/dbcc74740d0ba27f7a739989df4ca7cbe89a33e2/Nile-Chat-12B.Q4_K_M.gguf
-            sha: 7549f79ffb42700740b0d39b1b4237d1663ca96e78872f3e56be701f328b3b89
-            cache: false
     steps:
       - uses: actions/checkout@v4
       - name: Machine
@@ -85,8 +77,10 @@ jobs:
             sums: |
               75f479b6dfd7da7fe49661cb55707d4b59946e475126e1605958aceebded65f6  original/model-00001-of-00002.safetensors
               2fb794dea72954dfc187d553b1705a4d73afd2233bb5a5c7419f00b8547c9535  original/model-00002-of-00002.safetensors
-            quants: Q4_K_M Q8_0
+            quants: Q4_K_M Q5_K_M Q8_0
             published: |
+              Q5_K_M mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q5_K_M.gguf 63d51673d3b4a46975d8ccd415686bf439443888620ad1dfc0181423c30ce8ef
+              Q5_K_M mradermacher/Nile-Chat-4B-i1-GGUF/resolve/5b6a61812e661ed964fa0c608f51787c8b56a66d/Nile-Chat-4B.i1-Q5_K_M.gguf 9a061269366742f5370e08e72bc7a810db132c36c0fe2587540821895dcba7ee
               Q4_K_M mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
               Q8_0 mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q8_0.gguf 4f9742a67c3443c2fedbccd4520dc63dd79fe5fa0e66b4c6ec17d930611111cf
               Q4_K_M DevQuasar-19/MBZUAI-Paris.Nile-Chat-4B-GGUF/resolve/8a402c675003f5ef8d92f7be2eeb3bb1e937e291/MBZUAI-Paris.Nile-Chat-4B.Q4_K_M.gguf 12aad1f1bf038830d6a4ea0533ca8cd21c8b1cf36fa4ae706f2856960f644484

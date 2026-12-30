@@ -42,7 +42,7 @@ theirs = {t.name: t for t in published.tensors}
 print("tensor names equal:", original.keys() == mine.keys() == theirs.keys(), len(theirs))
 identical, worst, mismatched = 0, (0, 0, ""), []
 for name, t in theirs.items():
-    if t.tensor_type == mine[name].tensor_type and np.array_equal(t.data, mine[name].data):
+    if t.tensor_type == mine[name].tensor_type and np.array_equal(rows(t), rows(mine[name])):
         identical += 1
         continue
     e, m = error(t, original[name]), error(mine[name], original[name])
