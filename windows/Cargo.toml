@@ -1,0 +1,17 @@
+[package]
+name = "masry-dictate"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+flate2 = "1.2"
+hound = "3.5"
+sha2 = "0.11"
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
+ureq = "3.6"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

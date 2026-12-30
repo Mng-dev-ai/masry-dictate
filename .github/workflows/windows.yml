@@ -1,0 +1,171 @@
+name: Windows
+
+on:
+  pull_request:
+    paths:
+      - windows/**
+      - .github/workflows/windows.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Speak Arabic sentences
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy espeak-ng sox
+          speak() {
+            espeak-ng -v ar -s 130 -w raw.wav "$2"
+            sox raw.wav -r 16000 -c 1 -b 16 "clips/$1.wav" pad 0.3 0.5
+          }
+          mkdir clips
+          speak school 'ذَهَبَ الْوَلَدُ إِلَى الْمَدْرَسَةِ فِي الصَّبَاحِ'
+          speak school-plain 'ذهب الولد إلى المدرسة في الصباح'
+          speak weather 'اَلْجَوُّ جَمِيلٌ الْيَوْمَ فِي مَدِينَةِ الْقَاهِرَةِ'
+          speak egyptian 'أَنَا عَايِز أَشْرَب قَهْوَة فِي الْبِيت النَّهَارْدَه'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clips
+          path: clips
+
+  build:
+    needs: clip
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        working-directory: windows
+        run: rustup toolchain install
+      - name: Fetch crates
+        working-directory: windows
+        run: cargo fetch
+      - name: Build
+        working-directory: windows
+        run: cargo build --release
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Cargo.lock
+          path: windows/Cargo.lock
+      - uses: actions/upload-artifact@v7
+        with:
+          name: transcribe-x64
+          path: windows/target/release/transcribe.exe
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: clips
+      - name: Transcribe
+        shell: bash
+        run: |
+          echo "$PROCESSOR_IDENTIFIER, $NUMBER_OF_PROCESSORS processors"
+          windows/target/release/transcribe.exe models clips/*.wav
+          echo "Capped at AVX2" && TINYASR_X86=avx2 windows/target/release/transcribe.exe models clips/*.wav
+          echo "Capped at SSE2" && TINYASR_X86=sse2 windows/target/release/transcribe.exe models clips/school.wav
+
+  arm:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: transcribe-x64
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: clips
+      - name: Transcribe under x64 emulation
+        shell: bash
+        run: |
+          echo "$PROCESSOR_IDENTIFIER, $NUMBER_OF_PROCESSORS processors"
+          ./transcribe.exe models clips/*.wav
+
+  probe:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: transcribe-x64
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: clips
+      - name: Installed tools
+        continue-on-error: true
+        run: |
+          Get-ComputerInfo OsName, OsVersion, OsArchitecture, WindowsInstallationType | Format-List
+          Get-Command iscc | Format-List Source, Version
+          iscc /? | Select-Object -First 3
+          Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' | Format-List name, pv, location
+          Get-AppxPackage *Notepad* | Format-List Name, Version, InstallLocation
+          Get-ChildItem "$env:SystemRoot\notepad.exe", "$env:SystemRoot\System32\notepad.exe" | Format-List FullName, Length
+          whoami /groups | Select-String 'Label|INTERACTIVE|Administrators'
+          python -VV
+          pip install --quiet pillow sounddevice soundfile numpy
+      - name: Desktop
+        continue-on-error: true
+        run: python windows/probes/probe.py desktop desktop.png
+      - name: Keyboard hook
+        continue-on-error: true
+        run: python windows/probes/probe.py hook
+      - name: Clipboard
+        continue-on-error: true
+        run: python windows/probes/probe.py clipboard
+      - name: Audio before
+        continue-on-error: true
+        run: |
+          Get-Service AudioSrv, AudioEndpointBuilder | Format-Table Name, Status, StartType
+          Get-PnpDevice -Class MEDIA, AudioEndpoint -ErrorAction SilentlyContinue | Format-Table Status, Class, FriendlyName
+          python windows/probes/probe.py audio-devices
+      - name: Install VB-CABLE
+        continue-on-error: true
+        uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
+      - name: Audio after
+        continue-on-error: true
+        run: |
+          Get-Service AudioSrv, AudioEndpointBuilder | Format-Table Name, Status, StartType
+          Get-PnpDevice -Class MEDIA, AudioEndpoint -ErrorAction SilentlyContinue | Format-Table Status, Class, FriendlyName
+          python windows/probes/probe.py audio-devices
+          foreach ($clip in Get-ChildItem clips) {
+              python windows/probes/probe.py audio-record $clip.FullName "recorded-$($clip.Name)"
+          }
+      - name: Transcribe the recording
+        continue-on-error: true
+        shell: bash
+        run: ./transcribe.exe models recorded-*.wav
+      - name: Voices
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          windows/probes/voices.ps1 "$pwd\windows-voice.wav" 'ذهب الولد إلى المدرسة في الصباح'
+      - name: Transcribe the Windows voice
+        continue-on-error: true
+        shell: bash
+        run: ./transcribe.exe models windows-voice.wav
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe-${{ matrix.runner }}
+          path: |
+            desktop.png
+            *.wav

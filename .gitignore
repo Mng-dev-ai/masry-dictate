@@ -3,3 +3,4 @@ build/
 # ~/.gitignore_global ignores assets/ and .github/; this repo keeps its icon script and CI there.
 !assets/
 !.github/
+windows/target/
