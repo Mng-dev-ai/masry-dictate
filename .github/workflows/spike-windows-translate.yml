@@ -1,0 +1,206 @@
+name: Spike windows translate
+on:
+  push:
+    branches: [spike/windows-translate]
+permissions:
+  contents: read
+env:
+  LLAMA_TAG: b13842
+  LLAMA_COMMIT: 627e27c65c9c6aa9f737683cecba7d93dff4b99b
+  LLAMA_RS_COMMIT: 6edb00fcd64aae49e81687e9f1b3e8634a403e38
+  X64_SHA: a6c9d4ab72451987e386e99ea1c44e8770eff8ae1593cbfd57e2b52ec0691a01
+  ARM64_SHA: 58402f7eb2f2d41374ec484c44fc3639dd8ff459cd7545ee18432ba3fd997660
+  Q4_URL: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf
+  Q4_SHA: 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+  PYTHONUTF8: "1"
+defaults:
+  run:
+    shell: bash
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 4b-q4
+            url: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf
+            sha: 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+            cache: true
+          - name: 4b-q8
+            url: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q8_0.gguf
+            sha: 4f9742a67c3443c2fedbccd4520dc63dd79fe5fa0e66b4c6ec17d930611111cf
+            cache: true
+          - name: 12b-q4
+            url: https://huggingface.co/mradermacher/Nile-Chat-12B-GGUF/resolve/dbcc74740d0ba27f7a739989df4ca7cbe89a33e2/Nile-Chat-12B.Q4_K_M.gguf
+            sha: 7549f79ffb42700740b0d39b1b4237d1663ca96e78872f3e56be701f328b3b89
+            cache: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        run: |
+          powershell -c "Get-CimInstance Win32_Processor | fl Name,NumberOfCores,NumberOfLogicalProcessors; (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB; Get-PSDrive -PSProvider FileSystem | ft Name,Free"
+      - name: llama.cpp
+        run: |
+          curl -fsSL --retry 3 -o llama.zip "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/llama-$LLAMA_TAG-bin-win-cpu-x64.zip"
+          echo "$X64_SHA *llama.zip" | sha256sum -c
+          7z x -ollama llama.zip > /dev/null
+          ls -l llama
+      - uses: actions/cache@v4
+        if: matrix.cache
+        with:
+          path: model.gguf
+          key: gguf-${{ matrix.sha }}
+      - name: Model
+        run: |
+          test -f model.gguf || curl -fsSL --retry 5 -o model.gguf "${{ matrix.url }}"
+          echo "${{ matrix.sha }} *model.gguf" | sha256sum -c
+      - name: Measure, 4 threads
+        run: |
+          python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt ${{ matrix.name }}-t4.json 25 -t 4
+          grep -iE 'AVX|loaded .*backend|system_info|repack' ${{ matrix.name }}-t4.json.log | head -20 || true
+      - name: Measure, 2 threads
+        if: always()
+        run: python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt ${{ matrix.name }}-t2.json 5 -t 2
+      - name: Measure, no mmap
+        if: always()
+        run: python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt ${{ matrix.name }}-nommap.json 5 -t 4 --no-mmap
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measure-${{ matrix.name }}
+          path: "*.json*"
+
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin the crate and llama.cpp, regenerate bindings
+        run: |
+          cd spike/windows-translate
+          git clone -q --filter=blob:none https://github.com/utilityai/llama-cpp-rs
+          cd llama-cpp-rs
+          git checkout -q "$LLAMA_RS_COMMIT"
+          rm -rf llama-cpp-sys-2/llama.cpp
+          git clone -q --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp llama-cpp-sys-2/llama.cpp
+          test "$(git -C llama-cpp-sys-2/llama.cpp rev-parse HEAD)" = "$LLAMA_COMMIT"
+          export LIBCLANG_PATH="C:/Program Files/LLVM/bin"
+          time cargo run --bin generate-bindings
+          git diff --stat
+      - name: Baseline exe without llama.cpp
+        run: |
+          cd spike/windows-translate/translate
+          export CARGO_TARGET_DIR=D:/b
+          cargo build --release --no-default-features
+          ls -l /d/b/release/translate.exe
+      - name: Build
+        run: |
+          cd spike/windows-translate/translate
+          export CARGO_TARGET_DIR=D:/t
+          time cargo build --release
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp /d/t/release/translate.exe "$GITHUB_WORKSPACE/out/"
+      - name: Sizes and dependencies
+        run: |
+          7z a -mx=9 -m0=lzma2 with.7z out/translate.exe > /dev/null
+          7z a -mx=9 -m0=lzma2 without.7z D:/b/release/translate.exe > /dev/null
+          ls -l out/translate.exe with.7z without.7z
+          dumpbin=$(ls -d "/c/Program Files"*"/Microsoft Visual Studio/"*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe | tail -1)
+          MSYS_NO_PATHCONV=1 "$dumpbin" /dependents out/translate.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: translate-exe
+          path: out/translate.exe
+      - uses: actions/cache@v4
+        with:
+          path: model.gguf
+          key: gguf-9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+      - name: Translate
+        run: |
+          powershell -c "Get-CimInstance Win32_Processor | fl Name,NumberOfCores,NumberOfLogicalProcessors"
+          test -f model.gguf || curl -fsSL --retry 5 -o model.gguf "$Q4_URL"
+          echo "$Q4_SHA *model.gguf" | sha256sum -c
+          out/translate.exe model.gguf eval/sentences.txt 4 2>llama.log || { tail -40 llama.log; exit 1; }
+          grep -iE 'AVX|system_info|buffer size' llama.log || true
+
+  arm:
+    needs: rust
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: translate-exe
+      - name: Model
+        run: |
+          curl -fsSL --retry 5 -o model.gguf "$Q4_URL"
+          echo "$Q4_SHA *model.gguf" | sha256sum -c
+          powershell -c "Get-CimInstance Win32_Processor | fl Name,NumberOfCores; [Environment]::OSVersion.VersionString"
+      - name: x64 exe under emulation
+        run: ./translate.exe model.gguf eval/sentences.txt 4 2>llama.log || { tail -40 llama.log; exit 1; }
+      - name: Native arm64 llama.cpp
+        if: always()
+        run: |
+          curl -fsSL --retry 3 -o llama.zip "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/llama-$LLAMA_TAG-bin-win-cpu-arm64.zip"
+          echo "$ARM64_SHA *llama.zip" | sha256sum -c
+          7z x -ollama llama.zip > /dev/null
+          python spike/windows-translate/measure.py llama/llama-server.exe model.gguf eval/sentences.txt arm64.json 25 -t 4
+
+  weights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - size: 4B
+            revision: 2a365667659bbd6786c2760d868e37c506d76ce3
+            sums: |
+              75f479b6dfd7da7fe49661cb55707d4b59946e475126e1605958aceebded65f6  original/model-00001-of-00002.safetensors
+              2fb794dea72954dfc187d553b1705a4d73afd2233bb5a5c7419f00b8547c9535  original/model-00002-of-00002.safetensors
+            quants: Q4_K_M Q8_0
+            published: |
+              Q4_K_M mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+              Q8_0 mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q8_0.gguf 4f9742a67c3443c2fedbccd4520dc63dd79fe5fa0e66b4c6ec17d930611111cf
+              Q4_K_M DevQuasar-19/MBZUAI-Paris.Nile-Chat-4B-GGUF/resolve/8a402c675003f5ef8d92f7be2eeb3bb1e937e291/MBZUAI-Paris.Nile-Chat-4B.Q4_K_M.gguf 12aad1f1bf038830d6a4ea0533ca8cd21c8b1cf36fa4ae706f2856960f644484
+          - size: 12B
+            revision: 2f032d5dd76cd06581b4b80814271ccbcc5cc202
+            sums: |
+              63f9214281d54e2f005b97319851a6b3ca17a2d6e6b02985a177a828f71a35e2  original/model-00001-of-00005.safetensors
+              5b124701fab96a4d714a8ca3cb0cfb753c4d8c1e67ceddf634489d8e8a6b7fab  original/model-00002-of-00005.safetensors
+              c6ef71c2300cabe5479364c28b1fc8944a0a243f41977f233af98b3e83719693  original/model-00003-of-00005.safetensors
+              b6049f380614cea7d6f5fdfeca3b40bdf2c472b08a621ef8a9e214df99fba0cb  original/model-00004-of-00005.safetensors
+              a2d7f22e5332b8fc9a816f5d6370f3f71c9c157b3f143f886a75f7944f2b7e3d  original/model-00005-of-00005.safetensors
+            quants: Q4_K_M
+            published: |
+              Q4_K_M mradermacher/Nile-Chat-12B-GGUF/resolve/dbcc74740d0ba27f7a739989df4ca7cbe89a33e2/Nile-Chat-12B.Q4_K_M.gguf 7549f79ffb42700740b0d39b1b4237d1663ca96e78872f3e56be701f328b3b89
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          df -h / /mnt
+          git clone -q --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp
+          test "$(git -C llama.cpp rev-parse HEAD)" = "$LLAMA_COMMIT"
+          pip install -q -r llama.cpp/requirements/requirements-convert_hf_to_gguf.txt huggingface_hub ./llama.cpp/gguf-py
+          curl -fsSL "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/llama-$LLAMA_TAG-bin-ubuntu-x64.tar.gz" -o l.tgz
+          echo "77d2cc20229571c4cbd219449eff19c3e3cd19bb414bff5e78327c066fbe22f4  l.tgz" | sha256sum -c
+          mkdir bin && tar xzf l.tgz -C bin --strip-components=1
+      - name: Convert the original
+        run: |
+          python -c "from huggingface_hub import snapshot_download as d; d('MBZUAI-Paris/Nile-Chat-${{ matrix.size }}', revision='${{ matrix.revision }}', local_dir='original')"
+          printf '%s' "${{ matrix.sums }}" | sha256sum -c
+          python llama.cpp/convert_hf_to_gguf.py original --outtype f16 --outfile f16.gguf 2>&1 | tail -3
+          rm -rf original
+          for q in ${{ matrix.quants }}; do ./bin/llama-quantize f16.gguf ours-$q.gguf $q 2>&1 | tail -3; done
+          ls -l *.gguf; df -h /
+      - name: Compare with the published files
+        run: |
+          printf '%s' "${{ matrix.published }}" | while read -r q path sum; do
+            echo "=== $path"
+            curl -fsSL --retry 5 -o published.gguf "https://huggingface.co/$path"
+            echo "$sum  published.gguf" | sha256sum -c
+            python spike/windows-translate/compare.py f16.gguf ours-$q.gguf published.gguf
+          done

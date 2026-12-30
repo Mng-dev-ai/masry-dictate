@@ -1,0 +1,20 @@
+[package]
+name = "translate"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+llama-cpp-2 = { path = "../llama-cpp-rs/llama-cpp-2", default-features = false, optional = true }
+windows = { version = "0.101", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Foundation"] }
+
+[features]
+default = ["llama"]
+llama = ["dep:llama-cpp-2"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[workspace]
