@@ -30,6 +30,12 @@ final class PreferencesTests {
         #expect(preferences().dictationKey == .fn)
     }
 
+    @Test func dictionaryIsStored() {
+        let dictionary = ["AgentRove": ["ايجنت روف", "اجنت روف"], "C++": []]
+        preferences().dictionary = dictionary
+        #expect(preferences().dictionary == dictionary)
+    }
+
     @Test func newInstallStartsWithArabicAndNoTranslator() {
         preferences().migrate(firstDownloadedTranslator: nileChat)
         #expect(defaults.string(forKey: "target") == Preferences.arabic)

@@ -58,6 +58,8 @@ final class SettingsState: ObservableObject {
     /// The stored output language; nil means Egyptian Arabic.
     @Published var storedTarget: String?
     @Published var dictationKey = DictationKey.rightCommand
+    /// Each correct word with its misheard spellings.
+    @Published var dictionary: [String: [String]] = [:]
     @Published var openAtLogin = false
     @Published var loginError: String?
     @Published var rowErrors: [String: RowError] = [:]
@@ -92,6 +94,7 @@ final class SettingsState: ObservableObject {
     var onRetry: (String) -> Void = { _ in }
     var onSelectTarget: (String?) -> Void = { _ in }
     var onSelectDictationKey: (DictationKey) -> Void = { _ in }
+    var onSetDictionary: ([String: [String]]) -> Void = { _ in }
     var onSetOpenAtLogin: (Bool) -> Void = { _ in }
     var onAllowMicrophone: () -> Void = {}
     var onOpenMicrophoneSettings: () -> Void = {}
@@ -137,7 +140,7 @@ final class SettingsState: ObservableObject {
     }
 }
 
-/// The Settings window: a sidebar of pages for general options, models, history and permissions.
+/// The Settings window: a sidebar of pages for general options, models, the dictionary, history and permissions.
 @MainActor
 final class SettingsWindow {
     let state = SettingsState()
@@ -187,6 +190,7 @@ struct SettingsView: View {
                     switch state.page {
                     case .general: GeneralPage(state: state)
                     case .models: ModelsPage(state: state)
+                    case .dictionary: DictionaryPage(state: state)
                     case .history: HistoryPage(state: state)
                     case .permissions: PermissionsPage(state: state)
                     }
@@ -208,6 +212,7 @@ struct SettingsView: View {
             List(selection: Binding(get: { state.page }, set: { $0.map { state.page = $0 } })) {
                 Label("General", systemImage: "gearshape").tag(SettingsPage.general)
                 Label("Models", systemImage: "cpu").tag(SettingsPage.models)
+                Label("Dictionary", systemImage: "character.book.closed").tag(SettingsPage.dictionary)
                 Label("History", systemImage: "clock.arrow.circlepath").tag(SettingsPage.history)
                 HStack {
                     Label("Permissions", systemImage: "lock.shield")

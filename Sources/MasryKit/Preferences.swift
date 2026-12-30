@@ -11,6 +11,7 @@ public final class Preferences {
     private static let launchedBeforeKey = "launchedBefore"
     private static let legacyHistoryKey = "history"
     private static let dictationKeyKey = "dictationKey"
+    private static let dictionaryKey = "dictionary"
 
     /// The languages a translator can produce.
     public let languages: [String]
@@ -68,6 +69,12 @@ public final class Preferences {
     public var dictationKey: DictationKey {
         get { defaults.string(forKey: Self.dictationKeyKey).flatMap(DictationKey.init) ?? .rightCommand }
         set { defaults.set(newValue.rawValue, forKey: Self.dictationKeyKey) }
+    }
+
+    /// The personal dictionary: each correct word with its misheard spellings.
+    public var dictionary: [String: [String]] {
+        get { defaults.dictionary(forKey: Self.dictionaryKey) as? [String: [String]] ?? [:] }
+        set { defaults.set(newValue, forKey: Self.dictionaryKey) }
     }
 
     /// The stored output language; nil means Egyptian Arabic.

@@ -38,11 +38,11 @@ models with [MLX](https://github.com/ml-explore/mlx). No audio or text leaves th
   "Egyptian Arabic (no translation)" to get the transcript itself. The translated languages need a translation model
   selected in Settings; a downloaded model is only used once you select it, and "Arabic only" turns translation off.
 - **Settings…** (⌘,): **General** sets the dictation key (right ⌘, right ⌥, right ⌃ or Fn; for Fn, set "Press 🌐
-  key to" to "Do Nothing" in System Settings → Keyboard), the output language and opening at login; **History** lists
-  every dictation by day, with search and Copy; **Permissions** shows and grants the two permissions; **Models**
-  downloads, picks or deletes the speech model (TinyASR Arabic by default, Cohere Transcribe 2 Nano, Cohere
-  Transcribe 2, or Cohere Transcribe Arabic) and a translation model. Each translation model shows how much memory it
-  needs and whether it suits this Mac:
+  key to" to "Do Nothing" in System Settings → Keyboard), the output language and opening at login; **Dictionary** holds
+  your corrections (see below); **History** lists every dictation by day, with search and Copy; **Permissions** shows
+  and grants the two permissions; **Models** downloads, picks or deletes the speech model (TinyASR Arabic by default,
+  Cohere Transcribe 2 Nano, Cohere Transcribe 2, or Cohere Transcribe Arabic) and a translation model. Each
+  translation model shows how much memory it needs and whether it suits this Mac:
 
   | Model | Download | Memory while running, with Cohere Transcribe Arabic | |
   |---|---|---|---|
@@ -50,6 +50,10 @@ models with [MLX](https://github.com/ml-explore/mlx). No audio or text leaves th
   | Nile-Chat 4B (8-bit) | 3.9 GB | 6.6 GB | good quality, about 0.4 s per sentence |
   | Nile-Chat 4B (4-bit) | 2.1 GB | 4.7 GB | good quality, about 0.3 s per sentence |
 
+- **Dictionary:** the words the speech model gets wrong, each with the wrong spellings it comes out as. A spelling is
+  replaced by the correct word only where it matches exactly, as a whole word: letter case and Arabic letter variants
+  count, and a spelling with ال, و or ب attached is a separate one. The transcript is corrected before it is translated.
+  The dictionary starts empty and is stored in the app's preferences on this Mac only.
 - **Recent** (menu-bar menu): the 5 newest results; click one to copy it. **Show History…** opens the History page.
 - **History:** every result, with its Arabic transcript, time, language and models, is saved with no limit to
   `~/Library/Application Support/Masry Dictate/History.jsonl` on this Mac only. **Clear All…** on the History page
