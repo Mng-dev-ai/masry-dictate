@@ -392,7 +392,7 @@ class Desktop:
         require(code == 0, f"a second launch exited with {code}")
         window = wait_for(lambda: find_dialog(SETTINGS_TITLE), 10, "a second launch did not show Settings")
         focus(window, "Settings")
-        click(self.control(TABS), 25, 10)
+        self.click(TABS, 25, 10)
         for _ in range(page):
             tap(VK_RIGHT)
         first = {GENERAL: KEY_LIST, DICTIONARY_PAGE: WORD_LIST, HISTORY_PAGE: HISTORY_LIST}[page]
@@ -408,11 +408,16 @@ class Desktop:
         require(window, "the Settings window is not open")
         return next(w for w in windows_of(window) if user32.GetDlgCtrlID(w) == number)
 
+    def click(self, number, x=None, y=None):
+        """Clicks a Settings control, after taking the focus back from any window that came in front."""
+        focus(find_dialog(SETTINGS_TITLE), "Settings")
+        click(self.control(number), x, y)
+
     def rows(self, number):
         return user32.SendMessageW(self.control(number), LVM_GETITEMCOUNT, 0, None)
 
     def select_row(self, number, index):
-        click(self.control(number), 60, 34)
+        self.click(number, 60, 34)
         tap(VK_HOME)
         for _ in range(index):
             tap(VK_DOWN)
@@ -433,7 +438,7 @@ class Desktop:
         options = self.options(number)
         index = next((i for i, text in enumerate(options) if option in text), None)
         require(index is not None, f"{option!r} is not among {options}")
-        click(window)
+        self.click(number)
         tap(VK_HOME)
         for _ in range(index):
             tap(VK_DOWN)
@@ -576,13 +581,13 @@ class Desktop:
 
     def add_word(self):
         self.open_settings(DICTIONARY_PAGE)
-        click(self.control(NEW_WORD))
-        click(self.control(WORD_FIELD))
+        self.click(NEW_WORD)
+        self.click(WORD_FIELD)
         type_text(ADDED_WORD)
-        click(self.control(SPELLING_FIELD))
+        self.click(SPELLING_FIELD)
         type_text(ADDED_SPELLING)
         self.screenshot("settings-dictionary-new")
-        click(self.control(SAVE_WORD))
+        self.click(SAVE_WORD)
         saved = json.loads(SETTINGS.read_text("utf-8"))["dictionary"]
         require(saved == DICTIONARY | {ADDED_WORD: [ADDED_SPELLING]}, f"Settings.json holds {saved}")
         self.close_settings()
@@ -591,12 +596,12 @@ class Desktop:
 
     def search_history(self):
         self.open_settings(HISTORY_PAGE)
-        click(self.control(SEARCH_FIELD))
+        self.click(SEARCH_FIELD)
         type_text(GREETING_TYPED)
         wait_for(lambda: self.rows(HISTORY_LIST) == 1, 5, "the search did not leave one entry")
         self.select_row(HISTORY_LIST, 0)
         self.screenshot("settings-history-search")
-        click(self.control(COPY_TEXT))
+        self.click(COPY_TEXT)
         copied = get_clipboard()[CF_UNICODETEXT].decode("utf-16-le").partition("\0")[0]
         require(copied == GREETING, f"Copy put {copied!r} on the clipboard")
         self.close_settings()
@@ -606,7 +611,7 @@ class Desktop:
         self.open_settings(HISTORY_PAGE)
         before = self.rows(HISTORY_LIST)
         require(before == len(history()) > 0, f"History lists {before} entries, the file has {len(history())}")
-        click(self.control(CLEAR_HISTORY))
+        self.click(CLEAR_HISTORY)
         question = wait_for(lambda: find_dialog(CLEAR_TITLE), 5, "Clear All did not ask")
         self.screenshot("settings-history-clear")
         click(next(w for w in windows_of(question) if user32.GetDlgCtrlID(w) == OK_BUTTON))
@@ -669,7 +674,7 @@ class Desktop:
         self.open_settings(GENERAL)
         box = self.control(START_AT_LOGIN)
         for expected in (f'"{EXE}" --login', None, f'"{EXE}" --login'):
-            click(box, 8)
+            self.click(START_AT_LOGIN, 8)
             command = start_at_login_command()
             require(command == expected, f"the Run value is {command!r}, not {expected!r}")
             ticked = user32.SendMessageW(box, BM_GETCHECK, 0, None) == 1

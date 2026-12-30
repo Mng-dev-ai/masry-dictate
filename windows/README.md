@@ -4,12 +4,13 @@ Dictation for Egyptian Arabic in any Windows app: hold a key, speak, let go, and
 is recognized on your PC by [tinyasr](https://github.com/dkaraush/tinyasr). No audio or text leaves it; the only network
 use is the download of the speech model.
 
-It needs a 64-bit PC with Windows 10 or 11.
+It needs a 64-bit PC with Windows 10 or 11. The Windows app is a beta: it comes with the releases of the Mac app but has
+its own version number.
 
 ## Install
 
-1. Download `Masry-Dictate-Setup-….exe` from the [releases](https://github.com/Mng-dev-ai/masry-dictate/releases) (look
-   for "Masry Dictate for Windows") and open it.
+1. Download `Masry.Dictate.Windows.beta.Setup.exe` from the
+   [latest release](https://github.com/Mng-dev-ai/masry-dictate/releases/latest) and open it.
 2. The installer isn't signed, so SmartScreen shows "Windows protected your PC". Click **More info**, then
    **Run anyway**. If Smart App Control is on, it blocks the installer and there is no way around it.
 3. Follow the installer. It installs for your user only and needs no administrator rights.
@@ -77,4 +78,4 @@ cargo build --release
 
 The steps that collect the licences and build the installer are in
 [`windows.yml`](../.github/workflows/windows.yml), which runs on every pull request and keeps the installer as an artifact.
-Its manual run publishes that installer as a prerelease when `publish` is ticked.
+A manual run with a `release_tag` adds the installer it tested to that existing release.

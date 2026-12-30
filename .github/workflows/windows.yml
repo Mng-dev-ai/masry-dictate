@@ -4,10 +4,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish the installer as a prerelease
-        type: boolean
-        default: false
+      release_tag:
+        description: Existing release to add the tested installer to; empty for none
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -124,6 +124,12 @@ jobs:
           path: clips
       - name: Install a virtual audio cable
         uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
+      - name: Keep the runner's WSL prompt from taking the focus
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item $key -Force | Out-Null
+          # Windows starts this program, which exits at once, in place of wsl.exe.
+          Set-ItemProperty $key Debugger "$env:SystemRoot\System32\systray.exe"
       - name: End-to-end test
         timeout-minutes: 20
         run: |
@@ -137,24 +143,26 @@ jobs:
           path: e2e
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
     needs: windows-x64
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: Masry-Dictate-Windows-installer
           path: installer
-      - name: Create the prerelease
+      - name: Add the installer to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag }}
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' windows/Cargo.toml | head -1)
-          # `windows-v` doesn't match the `v*` filter that starts the Mac release workflow.
-          # `--latest=false` keeps the README's `releases/latest` link on the Mac release.
-          gh release create "windows-v$version" installer/*.exe --prerelease --latest=false --target "$GITHUB_SHA" \
-            --title "Masry Dictate for Windows $version (beta)" --notes-file windows/RELEASE_NOTES.md
+          if ! gh release view "$TAG"; then
+            echo "::error::There is no release for the tag $TAG. release.yml creates it; run this again afterwards."
+            exit 1
+          fi
+          mv installer/*.exe Masry.Dictate.Windows.beta.Setup.exe
+          gh release upload "$TAG" Masry.Dictate.Windows.beta.Setup.exe
