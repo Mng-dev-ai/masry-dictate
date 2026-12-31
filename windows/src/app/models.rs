@@ -69,9 +69,9 @@ impl Models {
         model.is_downloaded(&self.directory)
     }
 
-    /// Whether the model has files to delete, also those that a failed delete left.
+    /// Whether the model has files to delete, also those of a download that broke off or a failed delete.
     pub fn is_deletable(&self, model: &Model) -> bool {
-        self.is_downloaded(model) || matches!(self.errors.get(model.id), Some(ModelError::Delete(_)))
+        model.is_deletable(&self.directory, self.download.as_ref().map(|download| download.model))
     }
 
     pub fn is_in_use(&self, model: &'static Model) -> bool {
@@ -217,9 +217,10 @@ impl App {
         if !self.can_delete(model) {
             return;
         }
+        let was_downloaded = self.models.is_downloaded(model);
         self.models.errors.remove(model.id);
         let result = self.forget_and_delete(model);
-        if self.flow.model == ModelStatus::Failed && result.is_ok() && !model.is_translator() {
+        if self.flow.model == ModelStatus::Failed && result.is_ok() && was_downloaded && !model.is_translator() {
             self.load_models();
         }
         if let Err(error) = result {

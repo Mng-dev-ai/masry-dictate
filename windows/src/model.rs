@@ -288,10 +288,20 @@ impl Model {
         Ok(())
     }
 
+    /// Whether there are files to delete, also if only a part of the model is there. The model being downloaded has none.
+    pub fn is_deletable(&self, directory: &Path, downloading: Option<&Self>) -> bool {
+        downloading != Some(self) && self.paths(directory).any(|path| path.exists())
+    }
+
+    /// Where the model's files and what is left of its downloads can be.
+    fn paths(&self, directory: &Path) -> impl Iterator<Item = PathBuf> {
+        self.files.iter().flat_map(|file| [file.path(directory), file.part(directory), file.unpacked(directory)])
+    }
+
     /// Deletes the model's files and what is left of its downloads, as many of them as it can.
     pub fn delete(&self, directory: &Path) -> io::Result<()> {
         let mut result = Ok(());
-        for path in self.files.iter().flat_map(|file| [file.path(directory), file.part(directory)]) {
+        for path in self.paths(directory) {
             result = result.and(match fs::remove_file(path) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                 removed => removed,
@@ -320,6 +330,11 @@ impl ModelFile {
     /// The download as far as it got.
     fn part(&self, directory: &Path) -> PathBuf {
         directory.join(format!("{}.part", self.download_name()))
+    }
+
+    /// A gzipped download while it is being unpacked.
+    fn unpacked(&self, directory: &Path) -> PathBuf {
+        directory.join(format!("{}.part", self.name))
     }
 
     fn download_name(&self) -> String {
@@ -438,7 +453,7 @@ impl ModelFile {
         if !self.is_gzipped {
             return fs::rename(&part, self.path(directory)).map_err(|error| storage_error(&error));
         }
-        let unpacked = directory.join(format!("{}.part", self.name));
+        let unpacked = self.unpacked(directory);
         let result = File::create(&unpacked)
             .map_err(|error| storage_error(&error))
             .and_then(|mut file| {
@@ -584,6 +599,18 @@ mod tests {
 
         assert_eq!(result, Err("The downloaded file ar.tzf.gz is damaged".to_string()));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_partial_download_can_be_deleted_unless_it_is_going_on() {
+        let directory = tempfile::tempdir().unwrap();
+        let model = &SPEECH_MODELS[0];
+        assert!(!model.is_deletable(directory.path(), None));
+
+        fs::write(RECOGNIZER.part(directory.path()), &DOWNLOAD[..10]).unwrap();
+
+        assert!(model.is_deletable(directory.path(), None));
+        assert!(!model.is_deletable(directory.path(), Some(model)));
     }
 
     #[test]
