@@ -79,7 +79,7 @@ impl Overlay {
         }
     }
 
-    /// Shows the next indicator on the monitor holding the pointer.
+    /// Hides the indicator and shows the next one on the monitor holding the pointer.
     pub fn move_to_pointer_monitor(&mut self) {
         unsafe {
             let mut pointer = POINT::default();
@@ -93,7 +93,7 @@ impl Overlay {
             let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical_dpi);
             self.dpi = dpi as i32;
         }
-        self.shown = None;
+        self.show(None, 0.0);
     }
 
     pub fn show(&mut self, indicator: Option<Indicator>, level: f32) {
