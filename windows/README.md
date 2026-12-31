@@ -62,7 +62,7 @@ updating and uninstalling. The microphone is a virtual audio cable that plays sy
 | Machine | Notepad | Text pasted after letting go of the key, for a clip of 4.7 s |
 | --- | --- | --- |
 | Windows Server 2025, x64 | classic | 0.1 to 0.7 s |
-| Windows 11 on ARM, running the x64 app under emulation | from the Store | 1.0 to 1.2 s |
+| Windows 11 on ARM, running the x64 app under emulation | from the Store | 1.0 to 1.7 s |
 
 Not tested: a real microphone or keyboard, Bluetooth headsets, Windows 10, keyboard layouts with AltGr, and screens scaled
 above 100%.
