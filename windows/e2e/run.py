@@ -1096,17 +1096,18 @@ class Desktop:
     def use_nano(self):
         """Downloads Cohere Transcribe 2 Nano, puts it in the place of TinyASR and deletes that."""
         self.open_settings(MODELS_PAGE)
+        partial = MODELS / f"{NANO.file}.part"
         self.click_model(NANO, MODEL_ACTION)
-        wait_for(lambda: " of " in self.model_text(NANO, MODEL_STATE), 30, "the row shows no progress")
+        wait_for(lambda: size_of(partial), 60, "nothing was downloaded within 60 s")
         self.click_model(NANO, MODEL_ACTION)
         wait_for(lambda: self.model_text(NANO, MODEL_ACTION) == "&Download", 30, "Cancel did not stop the download")
-        kept = size_of(MODELS / f"{NANO.file}.part")
+        kept = size_of(partial)
         require(kept and not (MODELS / NANO.file).exists(), f"{kept} bytes were kept after Cancel")
         require(user32.IsWindowVisible(self.model_control(NANO, DELETE_MODEL)), "the kept bytes can't be deleted")
         self.screenshot("settings-models-download-cancelled")
         self.click_model(NANO, DELETE_MODEL)
         wait_for(lambda: not user32.IsWindowVisible(self.model_control(NANO, DELETE_MODEL)), 10, "Delete is still offered")
-        require(not size_of(MODELS / f"{NANO.file}.part"), "Delete left the partial file")
+        require(not partial.exists(), "Delete left the partial file")
         passed("cancelled download", f"stopped with {kept} bytes kept, and Delete removed them")
         self.click_model(NANO, MODEL_ACTION)
         wait_for(lambda: " of " in self.model_text(NANO, MODEL_STATE), 30, "the row shows no progress")
