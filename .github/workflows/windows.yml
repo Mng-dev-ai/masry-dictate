@@ -131,11 +131,11 @@ jobs:
         timeout-minutes: 15
         run: |
           $name = 'sde-external-10.8.0-2026-03-15-win'
-          curl.exe -fsSL -o "$env:RUNNER_TEMP\sde.tar.xz" "https://downloadmirror.intel.com/915934/$name.tar.xz"
+          curl.exe -fsSL --retry 5 -o "$env:RUNNER_TEMP\sde.tar.xz" "https://downloadmirror.intel.com/915934/$name.tar.xz"
           7z x "$env:RUNNER_TEMP\sde.tar.xz" "-o$env:RUNNER_TEMP" | Out-Null
           7z x "$env:RUNNER_TEMP\sde.tar" "-oC:\sde" | Out-Null
           # A profile of its own for the app and the script.
-          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\old-processor"
+          $env:LOCALAPPDATA = New-Item "$env:RUNNER_TEMP\old-processor" -ItemType Directory
           $exe = Resolve-Path target\release\masry-dictate.exe
           python e2e/old_processor.py $exe "C:\sde\$name\sde.exe" target/e2e
       - uses: actions/upload-artifact@v7

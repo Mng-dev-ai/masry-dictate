@@ -27,7 +27,7 @@ def main():
     passed("processor without AVX2", f"the app started, and the rows of six models say {UNSUPPORTED!r}")
 
     desktop.click_model(TINYASR, MODEL_ACTION)
-    statuses = desktop.wait_until_ready(600)
+    statuses = desktop.wait_until_ready(300)
     require(MODEL.exists(), "TinyASR was not downloaded")
     passed("TinyASR without AVX2", f"downloaded, and ready after {statuses}")
     subprocess.run([exe, "--quit"], check=True, timeout=60)

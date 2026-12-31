@@ -7,8 +7,9 @@ import shutil
 import subprocess
 
 from run import (
-    ARABIC_ONLY, EXE, LOCAL, MODEL_ACTION, MODEL_STATE, MODELS_PAGE, NILE_12B, NILE_4B_8_BIT, NO_TRANSLATOR,
-    SCHOOL_ENGLISH, TRANSCRIBE_2, TRANSCRIBE_ARABIC, WEATHER, Desktop, main, passed, peak_memory, require,
+    ARABIC_ONLY, DELETE_MODEL, EXE, LOCAL, MODEL_ACTION, MODEL_STATE, MODELS_PAGE, NILE_12B, NILE_4B_8_BIT,
+    NO_TRANSLATOR, SCHOOL_ENGLISH, TRANSCRIBE_2, TRANSCRIBE_ARABIC, WEATHER, Desktop, main, passed, peak_memory,
+    require,
 )
 
 # The models write the word between these with or without its hamza.
@@ -42,6 +43,7 @@ class ModelsDesktop(Desktop):
 
         self.download(NILE_12B)
         self.use_translator(NILE_12B)
+        self.scroll_to(self.model_control(NILE_12B, DELETE_MODEL))
         self.screenshot("settings-models-12b")
         self.delete_model(NILE_12B)
         self.show_free_disk("at the end")
