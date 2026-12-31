@@ -163,8 +163,8 @@ impl ModelStatus {
     pub fn allows_selecting(self, model: &Model) -> bool {
         match self {
             Self::Ready => true,
-            Self::Failed => !model.is_translator(),
-            Self::Missing | Self::Downloading { .. } | Self::Loading => false,
+            Self::Downloading { .. } | Self::Failed => !model.is_translator(),
+            Self::Missing | Self::Loading => false,
         }
     }
 }
@@ -614,9 +614,11 @@ mod tests {
     }
 
     #[test]
-    fn after_a_failed_load_another_speech_model_can_be_selected_but_no_translator() {
-        assert!(ModelStatus::Failed.allows_selecting(&SPEECH_MODELS[1]));
-        assert!(!ModelStatus::Failed.allows_selecting(&TRANSLATORS[0]));
+    fn without_a_speech_model_in_use_another_can_be_selected_but_no_translator() {
+        for status in [ModelStatus::Failed, ModelStatus::Downloading { percent: 50 }] {
+            assert!(status.allows_selecting(&SPEECH_MODELS[1]), "{status:?}");
+            assert!(!status.allows_selecting(&TRANSLATORS[0]), "{status:?}");
+        }
     }
 
     #[test]
