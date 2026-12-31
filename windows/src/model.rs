@@ -148,7 +148,7 @@ pub static TRANSLATORS: [Model; 3] = [
 pub enum ModelStatus {
     /// No speech model is downloaded.
     Missing,
-    /// The first speech model is being downloaded.
+    /// A speech model is being downloaded, and none is in use.
     Downloading {
         percent: u8,
     },

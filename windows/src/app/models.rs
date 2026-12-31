@@ -78,10 +78,14 @@ impl Models {
         self.is_downloaded(model) && (machine::has_avx2() || !model.needs_avx2())
     }
 
-    /// Where the models stand while nothing is loading and no first speech model is being downloaded.
     fn status(&self) -> ModelStatus {
-        if self.speech.is_some() {
+        let speech_download = self.download.as_ref().filter(|download| !download.model.is_translator());
+        if self.loading.is_some() {
+            ModelStatus::Loading
+        } else if self.speech.is_some() {
             ModelStatus::Ready
+        } else if let Some(Download { percent, .. }) = speech_download {
+            ModelStatus::Downloading { percent: *percent }
         } else if SPEECH_MODELS.iter().any(|model| self.is_usable(model)) {
             ModelStatus::Failed
         } else {
@@ -115,9 +119,8 @@ impl App {
     pub(super) fn load_models(&mut self) {
         let mut usable = SPEECH_MODELS.iter().filter(|model| self.models.is_usable(model));
         let stored = usable.clone().find(|model| self.settings.speech.as_deref() == Some(model.id));
-        match stored.or_else(|| usable.next()) {
-            Some(model) => self.load(model),
-            None => self.flow.model = ModelStatus::Missing,
+        if let Some(model) = stored.or_else(|| usable.next()) {
+            self.load(model);
         }
     }
 
@@ -149,7 +152,7 @@ impl App {
         Ok(())
     }
 
-    /// Downloads the model. The first speech model is then loaded; any other waits to be selected.
+    /// Downloads the model. A speech model is then loaded if there is none in use; any other model waits to be selected.
     pub fn download(&mut self, model: &'static Model) {
         if self.models.download.is_some() {
             return;
@@ -157,9 +160,6 @@ impl App {
         let cancelled = Arc::new(AtomicBool::new(false));
         self.models.errors.remove(model.id);
         self.models.download = Some(Download { model, percent: 0, cancelled: cancelled.clone() });
-        if matches!(self.flow.model, ModelStatus::Missing | ModelStatus::Failed) && !model.is_translator() {
-            self.flow.model = ModelStatus::Downloading { percent: 0 };
-        }
         self.models_changed();
         let (directory, events) = (self.models.directory.clone(), self.events);
         thread::spawn(move || {
@@ -214,11 +214,8 @@ impl App {
         }
         self.models.errors.remove(model.id);
         let result = self.forget_and_delete(model);
-        if self.flow.model == ModelStatus::Failed {
-            match result {
-                Ok(()) if !model.is_translator() => self.load_models(),
-                _ => self.flow.model = self.models.status(),
-            }
+        if self.flow.model == ModelStatus::Failed && result.is_ok() && !model.is_translator() {
+            self.load_models();
         }
         if let Err(error) = result {
             self.models.errors.insert(model.id, ModelError::Delete(error));
@@ -239,26 +236,20 @@ impl App {
         if let Some(download) = &mut self.models.download {
             download.percent = percent;
         }
-        if matches!(self.flow.model, ModelStatus::Downloading { .. }) {
-            self.flow.model = ModelStatus::Downloading { percent };
-        }
         self.models_changed();
     }
 
     pub(super) fn downloaded(&mut self, result: Result<(), String>) {
         let Some(download) = self.models.download.take() else { return };
-        let is_complete = result.is_ok();
+        let is_needed =
+            !download.model.is_translator() && self.models.speech.is_none() && self.models.loading.is_none();
+        if result.is_ok() && is_needed {
+            self.load(download.model);
+        }
         if let Err(message) = result
             && !download.is_cancelled()
         {
             self.models.errors.insert(download.model.id, ModelError::Download(message));
-        }
-        if matches!(self.flow.model, ModelStatus::Downloading { .. }) {
-            if is_complete {
-                self.load(download.model);
-            } else {
-                self.flow.model = self.models.status();
-            }
         }
         self.models_changed();
     }
@@ -266,7 +257,6 @@ impl App {
     fn load(&mut self, model: &'static Model) {
         self.models.errors.remove(model.id);
         self.models.loading = Some(model);
-        self.flow.model = ModelStatus::Loading;
         self.engine.send(Job::Load(model));
         self.models_changed();
     }
@@ -293,14 +283,17 @@ impl App {
             }
         }
         let stored = TRANSLATORS.iter().find(|model| self.settings.translator.as_deref() == Some(model.id));
-        match stored.filter(|translator| self.models.is_usable(translator)) {
-            Some(translator) if is_first && self.models.speech.is_some() => self.load(translator),
-            _ => self.flow.model = self.models.status(),
+        if let Some(translator) = stored.filter(|translator| self.models.is_usable(translator))
+            && is_first
+            && self.models.speech.is_some()
+        {
+            self.load(translator);
         }
         self.models_changed();
     }
 
     fn models_changed(&mut self) {
+        self.flow.model = self.models.status();
         self.refresh();
         settings_window::post(WM_MODEL_CHANGED);
     }
