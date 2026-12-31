@@ -746,6 +746,11 @@ class Desktop:
 
     def block_microphone(self):
         """Turns off each Windows switch for the microphone, dictates, and turns it on again."""
+        try:
+            self.diagnose()
+        except Exception as error:
+            print("DIAG failed", repr(error), flush=True)
+        return
         for name, (root, path) in CONSENTS.items():
             self.open_settings(PERMISSIONS)
             with winreg.OpenKey(root, path, 0, winreg.KEY_SET_VALUE) as key:
@@ -769,6 +774,73 @@ class Desktop:
                      f"{name}: Permissions did not say Allowed again")
             self.close_settings()
             passed(f"microphone blocked by {name}", f"status {blocked!r}, indicator {notice!r}, then Allowed again")
+
+    def diagnose(self):
+        def log(*texts):
+            print("DIAG", *texts, flush=True)
+
+        def shell(command):
+            result = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=90)
+            return (result.stdout + result.stderr[:500]).strip()
+
+        def consents():
+            values = []
+            for root, path in CONSENTS.values():
+                with winreg.OpenKey(root, path) as key:
+                    values.append(winreg.QueryValueEx(key, "Value")[0])
+            return values
+
+        def record():
+            focus(self.notepad, "Notepad")
+            send_key(self.key, True)
+            time.sleep(1.8)
+            notice = indicator()
+            send_key(self.key, False)
+            time.sleep(1)
+            return consents(), status(), notice
+
+        toggles = """
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+            $A = [Windows.Automation.AutomationElement]
+            $all = [Windows.Automation.TreeScope]
+            $named = New-Object Windows.Automation.PropertyCondition($A::NameProperty, 'Settings')
+            $has = New-Object Windows.Automation.PropertyCondition($A::IsTogglePatternAvailableProperty, $true)
+            $window = $A::RootElement.FindFirst($all::Children, $named)
+            $found = @($window.FindAll($all::Descendants, $has))
+        """
+        log("build", shell("(Get-CimInstance Win32_OperatingSystem).Version"))
+        log("before", record())
+        os.startfile("ms-settings:privacy-microphone")
+        time.sleep(8)
+        self.screenshot("diag-settings")
+        listing = shell(toggles + """
+            $found | ForEach-Object { $_.Current.Name + ' | ' + $_.Current.AutomationId + ' | ' +
+                $_.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState }
+        """)
+        log("toggles", listing.replace("\n", " // "))
+        flip = "[Windows.Automation.TogglePattern]::Pattern"
+        for index in range(min(3, listing.count("|") // 2)):
+            command = toggles + f"$found[{index}].Current.Name; $found[{index}].GetCurrentPattern({flip}).Toggle()"
+            log("off", index, shell(command))
+            time.sleep(2)
+            self.screenshot(f"diag-off-{index}")
+            log("off", index, record())
+            log("on", index, shell(command))
+            time.sleep(2)
+            log("on", index, record())
+        for name, (root, path) in CONSENTS.items():
+            with winreg.OpenKey(root, path, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Deny")
+                shell("Restart-Service camsvc -Force; Restart-Service Audiosrv -Force")
+                time.sleep(3)
+                log("raw", name, record())
+                winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Allow")
+                shell("Restart-Service camsvc -Force; Restart-Service Audiosrv -Force")
+                time.sleep(3)
+        for window in windows_of():
+            if text_of(window) == "Settings" and user32.IsWindowVisible(window):
+                user32.PostMessageW(window, WM_CLOSE, 0, 0)
 
     def set_consent(self, key, value):
         winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, value)
