@@ -158,6 +158,17 @@ pub enum ModelStatus {
     Ready,
 }
 
+impl ModelStatus {
+    /// Whether the model could be put in use. A translator needs a speech model in use.
+    pub fn allows_selecting(self, model: &Model) -> bool {
+        match self {
+            Self::Ready => true,
+            Self::Failed => !model.is_translator(),
+            Self::Missing | Self::Downloading { .. } | Self::Loading => false,
+        }
+    }
+}
+
 /// How well a translation model suits a PC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -573,6 +584,12 @@ mod tests {
 
         assert_eq!(result, Err("The downloaded file ar.tzf.gz is damaged".to_string()));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn after_a_failed_load_another_speech_model_can_be_selected_but_no_translator() {
+        assert!(ModelStatus::Failed.allows_selecting(&SPEECH_MODELS[1]));
+        assert!(!ModelStatus::Failed.allows_selecting(&TRANSLATORS[0]));
     }
 
     #[test]

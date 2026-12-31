@@ -126,9 +126,14 @@ impl App {
         self.flow.model == ModelStatus::Ready && self.flow.is_idle()
     }
 
-    /// Loads a downloaded model in the place of the speech model or translator in use.
+    /// Whether the model can be put in use now.
+    pub fn can_select(&self, model: &Model) -> bool {
+        self.flow.model.allows_selecting(model) && self.flow.is_idle() && self.models.is_usable(model)
+    }
+
+    /// Loads a downloaded model in the place of the speech model or translator in use, if any.
     pub fn select(&mut self, model: &'static Model) {
-        if self.can_switch() && self.models.is_downloaded(model) && !self.models.is_in_use(model) {
+        if self.can_select(model) && !self.models.is_in_use(model) {
             self.load(model);
         }
     }
