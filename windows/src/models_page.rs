@@ -96,7 +96,7 @@ impl Row {
         let mut row = Self {
             is_in_use,
             can_select: is_supported && is_downloaded && app.models().speech.is_some(),
-            badge: verdict.map_or("", |verdict| match verdict {
+            badge: verdict.filter(|_| is_supported).map_or("", |verdict| match verdict {
                 Verdict::Recommended => "Recommended for this PC",
                 Verdict::Suitable => "Suitable",
                 Verdict::MaySlow => "Will run, may be slow",

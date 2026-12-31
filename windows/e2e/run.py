@@ -491,6 +491,8 @@ class Desktop:
         ImageGrab.grab().save(self.output / f"{name}.png")
 
     def install(self, log):
+        for program in INTERRUPTING_PROGRAMS:
+            subprocess.run(["taskkill", "/F", "/IM", program], capture_output=True)
         command = [self.installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={self.output / log}"]
         code = subprocess.run(command, timeout=180).returncode
         require(code == 0, f"the installer exited with {code}")
@@ -690,8 +692,6 @@ class Desktop:
         self.screenshot("indicator-listening")
 
     def run(self):
-        for program in INTERRUPTING_PROGRAMS:
-            subprocess.run(["taskkill", "/F", "/IM", program], capture_output=True)
         DATA.mkdir(parents=True)
         SETTINGS.write_text(json.dumps({"dictionary": DICTIONARY}, ensure_ascii=False), "utf-8")
         with HISTORY.open("w", encoding="utf-8", newline="\n") as file:

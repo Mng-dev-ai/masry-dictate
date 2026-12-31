@@ -93,13 +93,14 @@ pub static SPEECH_MODELS: [Model; 4] = [
     },
 ];
 
-/// The translation models the app offers, best first. The times are those of a virtual machine with four processors.
+/// The translation models the app offers, best first. The times are those of
+/// virtual machines with four processors.
 pub static TRANSLATORS: [Model; 3] = [
     Model {
         id: "mradermacher/Nile-Chat-12B-GGUF",
         name: "Nile-Chat 12B",
         short_name: "Nile-Chat 12B",
-        summary: "Best quality · about 4 s per sentence",
+        summary: "Best quality · 4 to 6 s per sentence",
         memory: 7_400 * MB,
         runtime: Runtime::NileChat,
         files: &[ModelFile {
@@ -114,7 +115,7 @@ pub static TRANSLATORS: [Model; 3] = [
         id: "mradermacher/Nile-Chat-4B-GGUF:Q8_0",
         name: "Nile-Chat 4B (8-bit)",
         short_name: "Nile-Chat 4B 8-bit",
-        summary: "Good quality, sometimes drops part of a sentence · about 2 s per sentence",
+        summary: "Good quality, sometimes drops part of a sentence · 2 to 3 s per sentence",
         memory: 4_200 * MB,
         runtime: Runtime::NileChat,
         files: &[ModelFile {
@@ -129,7 +130,7 @@ pub static TRANSLATORS: [Model; 3] = [
         id: "mradermacher/Nile-Chat-4B-GGUF:Q4_K_M",
         name: "Nile-Chat 4B (4-bit)",
         short_name: "Nile-Chat 4B 4-bit",
-        summary: "Good quality, sometimes drops part of a sentence · about 1.5 s per sentence",
+        summary: "Good quality, sometimes drops part of a sentence · 1 to 2 s per sentence",
         memory: 2_600 * MB,
         runtime: Runtime::NileChat,
         files: &[ModelFile {
