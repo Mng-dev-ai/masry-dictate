@@ -40,7 +40,7 @@ pub enum ModelError {
     Download(String),
     Load(String),
     Delete(String),
-    /// The model is in use, but that couldn't be saved.
+    /// The model was put in use or deleted, but that couldn't be saved.
     Settings(String),
 }
 
@@ -224,18 +224,20 @@ impl App {
             self.load_models();
         }
         if let Err(error) = result {
-            self.models.errors.insert(model.id, ModelError::Delete(error));
+            self.models.errors.insert(model.id, error);
         }
         self.models_changed();
     }
 
-    fn forget_and_delete(&mut self, model: &'static Model) -> Result<(), String> {
+    fn forget_and_delete(&mut self, model: &'static Model) -> Result<(), ModelError> {
         if self.models.translator == Some(model) {
-            self.drop_translator()?;
-        } else if self.settings.translator.as_deref() == Some(model.id) {
-            self.change_settings(|settings| settings.translator = None)?;
+            self.drop_translator().map_err(ModelError::Delete)?;
         }
-        model.delete(&self.models.directory).map_err(|error| error.to_string())
+        model.delete(&self.models.directory).map_err(|error| ModelError::Delete(error.to_string()))?;
+        if self.settings.translator.as_deref() == Some(model.id) {
+            self.change_settings(|settings| settings.translator = None).map_err(ModelError::Settings)?;
+        }
+        Ok(())
     }
 
     pub(super) fn downloading(&mut self, percent: u8) {
