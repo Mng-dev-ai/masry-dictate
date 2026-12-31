@@ -632,7 +632,8 @@ class Desktop:
     def delete_model(self, model):
         self.click_model(model, DELETE_MODEL)
         wait_for(lambda: not (MODELS / model.file).exists(), 30, f"{model.file} was not deleted")
-        require(self.model_text(model, MODEL_ACTION) == "&Download", f"{model.id} can't be downloaded again")
+        wait_for(lambda: self.model_text(model, MODEL_ACTION) == "&Download", 5,
+                 f"{model.id} can't be downloaded again")
 
     def click(self, number, x=None, y=None):
         """Clicks a Settings control, after taking the focus back from any window that came in front."""

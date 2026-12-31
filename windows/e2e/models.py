@@ -9,7 +9,7 @@ import subprocess
 from run import (
     ARABIC_ONLY, DELETE_MODEL, EXE, LOCAL, MODEL_ACTION, MODEL_STATE, MODELS_PAGE, NILE_12B, NILE_4B_8_BIT,
     NO_TRANSLATOR, SCHOOL_ENGLISH, TRANSCRIBE_2, TRANSCRIBE_ARABIC, WEATHER, Desktop, main, passed, peak_memory,
-    require,
+    wait_for,
 )
 
 # The models write the word between these with or without its hamza.
@@ -38,7 +38,7 @@ class ModelsDesktop(Desktop):
         self.finish_download(NILE_4B_8_BIT, DOWNLOAD_MINUTES)
         self.use_translator(NILE_4B_8_BIT)
         self.delete_model(NILE_4B_8_BIT)
-        require(self.model_text(NO_TRANSLATOR, MODEL_STATE) == "In use", "Arabic only was not selected")
+        wait_for(lambda: self.model_text(NO_TRANSLATOR, MODEL_STATE) == "In use", 5, "Arabic only was not selected")
         passed("translator in use deleted", "Arabic only is in use")
 
         self.download(NILE_12B)
