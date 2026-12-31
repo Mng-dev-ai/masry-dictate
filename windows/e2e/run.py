@@ -64,7 +64,7 @@ DIALOG_CLASS = "#32770"
 SETTINGS_TITLE = "Masry Dictate Settings"
 CLEAR_TITLE = "Clear all history?"
 GENERAL, MODELS_PAGE, DICTIONARY_PAGE, HISTORY_PAGE, PERMISSIONS = range(5)
-TABS = 1000
+TABS, NOTICE, OPEN_PAGE = 1000, 1001, 1002
 KEY_LIST, MICROPHONE_LIST, START_AT_LOGIN = 1101, 1102, 1103
 WORD_LIST, NEW_WORD, WORD_FIELD, SAVE_WORD, SPELLING_FIELD = 1201, 1202, 1203, 1207, 1210
 SEARCH_FIELD, HISTORY_COUNT, CLEAR_HISTORY, HISTORY_LIST, FULL_TEXT, COPY_TEXT = range(1301, 1307)
@@ -598,7 +598,7 @@ class Desktop:
         clicking = threading.Thread(target=self.click, args=[MODEL_ACTION])
         clicking.start()
         deadline = time.monotonic() + 60
-        while size_of(PARTIAL_MODEL) < 1_000_000 and not MODEL.exists():
+        while size_of(PARTIAL_MODEL) < 10_000_000 and not MODEL.exists():
             require(time.monotonic() < deadline, "the download did not start within 60 s")
         self.app.kill()
         self.app.wait()
@@ -738,7 +738,13 @@ class Desktop:
         left = [file.name for file in MODELS.iterdir()]
         require(not left, f"Models still holds {left}")
         self.screenshot("settings-models-deleted")
+        self.open_settings(GENERAL)
+        notice = control_text(self.control(NOTICE))
+        self.screenshot("settings-general-notice")
+        self.click(OPEN_PAGE)
+        self.wait_for_page(MODELS_PAGE)
         self.close_settings()
+        passed("notice on the other tabs", f"General said {notice!r}, and its button opened Models")
 
         send_key(self.key, True)
         try:
