@@ -56,20 +56,27 @@ fn on_command(page: HWND, id: i32, notification: u32) {
 }
 
 fn fill(page: HWND) {
-    let Some(current) = with_app(|app| app.settings().dictation_key) else { return };
-    for (index, key) in DictationKey::ALL.into_iter().enumerate() {
+    for key in DictationKey::ALL {
         add_row(control(page, KEY), key.label());
-        if key == current {
-            send(control(page, KEY), CB_SETCURSEL, index, 0);
-        }
     }
-    fill_microphones(page);
     add_row(control(page, OUTPUT), ARABIC);
     for language in Language::ALL {
         add_row(control(page, OUTPUT), language.name());
     }
-    show_output(page);
+    fill_microphones(page);
+    show_saved(page);
     show_start_at_login(page);
+}
+
+/// Has the lists show the settings as they are saved.
+fn show_saved(page: HWND) {
+    let Some(settings) = with_app(|app| app.settings().clone()) else { return };
+    let key = DictationKey::ALL.iter().position(|key| *key == settings.dictation_key);
+    let microphone = MICROPHONE_IDS.with_borrow(|ids| ids.iter().position(|id| *id == settings.microphone));
+    for (list, row) in [(KEY, key), (MICROPHONE, microphone)] {
+        send(control(page, list), CB_SETCURSEL, row.expect("the list has the saved choice"), 0);
+    }
+    show_output(page);
 }
 
 /// Lists the default microphone, the active ones, and the stored one even while it isn't connected.
@@ -131,6 +138,8 @@ fn show_output(page: HWND) {
 
 fn change(page: HWND, body: impl FnOnce(&mut crate::app::App) -> Option<Result<(), String>>) {
     if let Some(Some(Err(message))) = with_app(body) {
+        // Before the message box, during which the list closes and reports its choice again.
+        show_saved(page);
         show_error(page, &message);
     }
 }

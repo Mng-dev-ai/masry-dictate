@@ -1007,12 +1007,30 @@ class Desktop:
 
     def use_right_alt(self):
         self.open_settings(GENERAL)
+        self.fail_to_save_key()
         self.choose(KEY_LIST, "Right Alt")
         self.close_settings()
         self.key = VK_RMENU
         received, seconds = self.dictate_into_notepad("school", SCHOOL_CORRECTED)
         passed("Right Alt dictation", f"Notepad received {received!r} {seconds:.2f} s after key-up")
         self.check_menu("Right Alt")
+
+    def fail_to_save_key(self):
+        """Chooses Right Alt while Settings.json is open: one message must say so and the list go back."""
+        with SETTINGS.open("rb"):
+            self.click(KEY_LIST)
+            tap(VK_DOWN)
+            message = wait_for(lambda: find_dialog(NAME), 5, "no message said that the settings can't be saved")
+            time.sleep(0.5)
+            self.screenshot("settings-general-not-saved")
+            focus(message, "the message")
+            tap(VK_RETURN)
+            wait_for(lambda: not find_dialog(NAME), 5, "the message did not close")
+            time.sleep(1)
+            require(not find_dialog(NAME), "the message showed twice")
+        shown = user32.SendMessageW(self.control(KEY_LIST), CB_GETCURSEL, 0, None)
+        require(shown == 0, f"row {shown} is selected after the choice was not saved")
+        passed("unsaved choice", "one message, and the list shows Right Ctrl again")
 
     def choose_microphone(self):
         self.open_settings(GENERAL)
