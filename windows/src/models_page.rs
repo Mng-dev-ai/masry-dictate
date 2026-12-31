@@ -11,10 +11,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, IsWindo
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_SETCHECK, BN_CLICKED, BN_SETFOCUS, CreateDialogParamW, GA_ROOT, GWLP_ID, GetAncestor, GetClientRect,
-    GetDlgCtrlID, GetNextDlgTabItem, GetParent, GetScrollInfo, GetWindowRect, HWND_TOP, IsChild, IsWindowVisible,
-    MapDialogRect, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
-    SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO, SIF_ALL, SIF_PAGE, SIF_POS, SIF_RANGE, SW_ERASE, SW_INVALIDATE,
-    SW_SCROLLCHILDREN, SW_SHOWNORMAL, SWP_NOACTIVATE, ScrollWindowEx, SetWindowLongPtrW, SetWindowPos, WHEEL_DELTA,
+    GetDlgCtrlID, GetNextDlgTabItem, GetParent, GetScrollInfo, GetWindowRect, IsChild, IsWindowVisible, MapDialogRect,
+    SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT,
+    SCROLLBAR_COMMAND, SCROLLINFO, SIF_ALL, SIF_PAGE, SIF_POS, SIF_RANGE, SW_ERASE, SW_INVALIDATE, SW_SCROLLCHILDREN,
+    SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, ScrollWindowEx, SetWindowLongPtrW, SetWindowPos, WHEEL_DELTA,
     WM_COMMAND, WM_INITDIALOG, WM_MOUSEWHEEL, WM_NEXTDLGCTL, WM_SIZE, WM_VSCROLL,
 };
 use windows::core::{HRESULT, PCWSTR, Result, w};
@@ -220,7 +220,7 @@ fn add_rows(page: HWND) -> Result<()> {
             SetWindowLongPtrW(row, GWLP_ID, id as isize);
             let _ = EnableThemeDialogTexture(row, ETDT_ENABLE | ETDT_USETABTEXTURE);
             let (width, height) = (area.right - area.left, area.bottom - area.top);
-            SetWindowPos(row, Some(HWND_TOP), area.left, area.top, width, height, SWP_NOACTIVATE)?;
+            SetWindowPos(row, None, area.left, area.top, width, height, SWP_NOACTIVATE | SWP_NOZORDER)?;
             let (name, summary) = match model {
                 Some(model) => (model.name, model.summary),
                 None => ("Arabic only", "Type what you said, without translating"),
