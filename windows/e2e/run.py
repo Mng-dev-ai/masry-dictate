@@ -125,6 +125,7 @@ LVM_GETITEMCOUNT = 0x1004
 MOUSEEVENTF_LEFTDOWN = 2
 MOUSEEVENTF_LEFTUP = 4
 KEYEVENTF_UNICODE = 4
+VK_TAB = 0x09
 VK_RETURN = 0x0D
 VK_HOME = 0x24
 VK_RIGHT = 0x27
@@ -176,6 +177,20 @@ class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
         ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
         ("PagefileUsage", ctypes.c_size_t),
         ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
+class GUITHREADINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("hwndCapture", wintypes.HWND),
+        ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND),
+        ("hwndCaret", wintypes.HWND),
+        ("rcCaret", wintypes.RECT),
     ]
 
 
@@ -234,6 +249,7 @@ kernel32.K32GetProcessMemoryInfo.argtypes = [
     wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(GUITHREADINFO)]
 user32.GetParent.argtypes = [wintypes.HWND]
 user32.GetParent.restype = wintypes.HWND
 
@@ -448,6 +464,12 @@ def focus(window, name):
         return user32.GetForegroundWindow() == window
 
     wait_for(focused, 10, f"{name} did not come to the foreground")
+
+
+def focused_control(window):
+    info = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
+    check(user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(window, None), ctypes.byref(info)))
+    return info.hwndFocus
 
 
 def peak_memory():
@@ -818,6 +840,7 @@ class Desktop:
         state = self.model_text(TINYASR, MODEL_STATE)
         require(state == "In use", f"the model's state is {state!r}")
         self.screenshot("settings-models")
+        self.tab_through_models()
         self.open_settings(DICTIONARY_PAGE)
         words = sorted(DICTIONARY)
         for name, word in {"net": ".NET", "arabic": "أحمد"}.items():
@@ -838,6 +861,25 @@ class Desktop:
         self.screenshot("settings-permissions")
         self.close_settings()
         passed("Settings screenshots", "every tab opened with the seeded entries")
+
+    def tab_through_models(self):
+        """Presses Tab from the tabs until they have the focus again: it must go down the rows of the Models page."""
+        window = find_dialog(SETTINGS_TITLE)
+        focus(window, "Settings")
+        rows = []
+        for _ in range(40):
+            tap(VK_TAB)
+            time.sleep(0.2)
+            focused = focused_control(window)
+            if focused == self.control(TABS):
+                break
+            row = user32.GetDlgCtrlID(user32.GetParent(focused))
+            if TINYASR.row <= row <= NILE_4B_4_BIT.row:
+                rows.append(row)
+        else:
+            raise Failure(f"Tab did not come back to the tabs; it went through the rows {rows}")
+        require(len(set(rows)) > 1 and rows == sorted(rows), f"Tab went through the rows in the order {rows}")
+        passed("Tab on the Models page", f"it went through the rows in the order {rows}")
 
     def dictate(self):
         text_format, html_format = clipboard_formats()
