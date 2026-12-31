@@ -501,25 +501,22 @@ fn storage_error(error: &io::Error) -> String {
 mod tests {
     use super::*;
 
-    use flate2::Compression;
-    use flate2::write::GzEncoder;
-
     const GB: u64 = 1 << 30;
+    /// "the model", gzipped.
+    const DOWNLOAD: [u8; 29] =
+        [31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 43, 201, 72, 85, 200, 205, 79, 73, 205, 1, 0, 201, 222, 221, 135, 9, 0, 0, 0];
+    const FILE: ModelFile = ModelFile {
+        size: DOWNLOAD.len() as u64,
+        sha256: "594b5403012c23e6009b4cfa0d76c5bc9513b5e743682fec715f7f0d3d778dd9",
+        ..RECOGNIZER
+    };
+    const DAMAGED_FILE: ModelFile = ModelFile { sha256: RECOGNIZER.sha256, ..FILE };
 
-    /// A gzipped file and its description, with a hash that isn't its own.
-    fn damaged_download() -> (Vec<u8>, ModelFile) {
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(b"not the model").unwrap();
-        let download = encoder.finish().unwrap();
-        let file = ModelFile { size: download.len() as u64, ..RECOGNIZER };
-        (download, file)
-    }
-
-    /// Saves the last part of a download, from `start` on, and installs it.
-    fn finish(file: &ModelFile, download: &[u8], start: usize, directory: &Path) -> Result<(), String> {
+    /// Saves `DOWNLOAD` from `start` on and installs it.
+    fn finish(file: &ModelFile, start: usize, directory: &Path) -> Result<(), String> {
         let cancelled = AtomicBool::new(false);
         let mut lengths = Vec::new();
-        file.save(&download[start..], start as u64, directory, &cancelled, |length| lengths.push(length))?;
+        file.save(&DOWNLOAD[start..], start as u64, directory, &cancelled, |length| lengths.push(length))?;
         assert_eq!(lengths, [file.size]);
         file.install(directory, &cancelled)
     }
@@ -527,9 +524,8 @@ mod tests {
     #[test]
     fn a_download_with_a_wrong_hash_leaves_no_file() {
         let directory = tempfile::tempdir().unwrap();
-        let (download, file) = damaged_download();
 
-        let result = finish(&file, &download, 0, directory.path());
+        let result = finish(&DAMAGED_FILE, 0, directory.path());
 
         assert_eq!(result, Err("The downloaded file ar.tzf.gz is damaged".to_string()));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
@@ -538,34 +534,42 @@ mod tests {
     #[test]
     fn a_resumed_download_with_a_wrong_joined_hash_leaves_no_file() {
         let directory = tempfile::tempdir().unwrap();
-        let (download, file) = damaged_download();
-        fs::write(file.part(directory.path()), &download[..10]).unwrap();
+        fs::write(DAMAGED_FILE.part(directory.path()), &DOWNLOAD[..10]).unwrap();
 
-        let result = finish(&file, &download, 10, directory.path());
+        let result = finish(&DAMAGED_FILE, 10, directory.path());
 
         assert_eq!(result, Err("The downloaded file ar.tzf.gz is damaged".to_string()));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 
     #[test]
+    fn a_resumed_download_with_the_right_joined_hash_is_installed() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(FILE.part(directory.path()), &DOWNLOAD[..10]).unwrap();
+
+        assert_eq!(finish(&FILE, 10, directory.path()), Ok(()));
+
+        assert_eq!(fs::read(FILE.path(directory.path())).unwrap(), b"the model");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn a_range_shorter_than_asked_for_keeps_the_partial_file() {
         let directory = tempfile::tempdir().unwrap();
-        let (download, file) = damaged_download();
-        fs::write(file.part(directory.path()), &download[..10]).unwrap();
+        fs::write(FILE.part(directory.path()), &DOWNLOAD[..10]).unwrap();
 
-        let result = file.save(&download[10..20], 10, directory.path(), &AtomicBool::new(false), |_| {});
+        let result = FILE.save(&DOWNLOAD[10..20], 10, directory.path(), &AtomicBool::new(false), |_| {});
 
         assert_eq!(result, Err("The model server ended the download early".to_string()));
-        assert_eq!(fs::read(file.part(directory.path())).unwrap(), download[..20]);
+        assert_eq!(fs::read(FILE.part(directory.path())).unwrap(), DOWNLOAD[..20]);
     }
 
     #[test]
     fn a_body_longer_than_the_file_installs_nothing() {
         let directory = tempfile::tempdir().unwrap();
-        let (download, file) = damaged_download();
-        let endless = download.as_slice().chain(io::repeat(0));
+        let endless = DOWNLOAD.as_slice().chain(io::repeat(0));
 
-        let result = file.save(endless, 0, directory.path(), &AtomicBool::new(false), |_| {});
+        let result = FILE.save(endless, 0, directory.path(), &AtomicBool::new(false), |_| {});
 
         assert_eq!(result, Err("The downloaded file ar.tzf.gz is damaged".to_string()));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);

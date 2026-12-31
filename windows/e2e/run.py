@@ -57,7 +57,8 @@ SEEDED_ROWS, PARAGRAPH_ROW, MIXED_ROW = 5, 1, 2
 MODEL = MODELS / "ar.tzf"
 MODEL_SHA256 = "9d7104277ee5cb5e6e2b66ad135ea1eea841ea43b1eb4108227e1ad47bcfaf41"
 PARTIAL_MODEL = MODELS / "ar.tzf.gz.part"
-MODEL_DOWNLOAD_SIZE = 31_288_180 + 1_936_861
+RECOGNIZER_DOWNLOAD_SIZE = 31_288_180
+MODEL_DOWNLOAD_SIZE = RECOGNIZER_DOWNLOAD_SIZE + 1_936_861
 # How often a stalled download is retried with the app's own button.
 RETRIES = 10
 CLIPBOARD_TEXT = "نص المستخدم user text"
@@ -785,7 +786,8 @@ class Desktop:
         self.app.wait()
         clicking.join()
         kept = size_of(PARTIAL_MODEL)
-        require(kept and not MODEL.exists(), f"the app was killed too late: {kept} bytes kept")
+        require(0 < kept < RECOGNIZER_DOWNLOAD_SIZE and not MODEL.exists(),
+                f"the app was not killed in the middle of the download: {kept} bytes kept")
 
         subprocess.Popen([EXE])
         self.wait_for_page(MODELS_PAGE)
@@ -797,7 +799,8 @@ class Desktop:
         percents = [int(s.split()[-1].rstrip("%")) for s in statuses if s.startswith("Downloading")]
         first = next((percent for percent in percents if percent), None)
         kept_percent = kept * 100 // MODEL_DOWNLOAD_SIZE
-        require(first is None or first >= kept_percent, f"the download started at {first}%, not at {kept_percent}%")
+        require(first is not None, f"no progress was seen: {statuses}")
+        require(first >= kept_percent, f"the download started at {first}%, not at {kept_percent}%")
         sha256 = sha256_of(MODEL)
         require(sha256 == MODEL_SHA256, f"the model's SHA-256 is {sha256}")
         require(not list(MODELS.glob("*.part")), "a partial file remains")
