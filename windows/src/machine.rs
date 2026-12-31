@@ -1,4 +1,5 @@
 use std::env;
+use std::thread;
 
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
@@ -35,4 +36,10 @@ pub fn description() -> String {
     let length = processor.iter().position(|&unit| unit == 0).unwrap_or(processor.len());
     let processor = String::from_utf16_lossy(&processor[..length]);
     format!("{} · {} GB memory", processor.trim(), (memory.ullTotalPhys + GB / 2) / GB)
+}
+
+/// How many threads the Cohere and Nile-Chat models run on: about one per core, as two on one core don't help them.
+pub fn model_threads() -> i32 {
+    let processors = thread::available_parallelism().map_or(1, usize::from);
+    (processors / 2).clamp(processors.min(4), 8) as i32
 }

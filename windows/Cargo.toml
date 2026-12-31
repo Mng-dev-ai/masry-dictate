@@ -17,6 +17,9 @@ ureq = { version = "3.6", default-features = false, features = ["native-tls"] }
 uuid = { version = "1.30", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
+llama-cpp-2 = { version = "=0.1.161", default-features = false }
+# Shared: both libraries contain ggml, and two static copies would clash.
+transcribe-cpp = { version = "=0.6.0", default-features = false, features = ["shared"] }
 windows = { version = "0.101", features = [
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",

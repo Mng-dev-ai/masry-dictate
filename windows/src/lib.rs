@@ -5,3 +5,5 @@ pub mod keys;
 pub mod level;
 pub mod model;
 pub mod settings;
+pub mod speech;
+pub mod translation;

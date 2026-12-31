@@ -44,7 +44,7 @@ jobs:
   windows-x64:
     needs: clip
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: windows
@@ -52,10 +52,45 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Rust
         run: rustup toolchain install
+      - name: Restore the built dependencies
+        id: built
+        uses: actions/cache/restore@v6
+        with:
+          path: &built |
+            windows/target/release/.fingerprint
+            windows/target/release/build
+            windows/target/release/deps
+            windows/target/release/*.dll
+          key: windows-${{ hashFiles('windows/Cargo.lock', 'windows/.cargo/config.toml', 'windows/rust-toolchain.toml') }}
       - name: Unit tests
-        run: cargo test --lib --locked
+        run: cargo test --release --lib --locked
       - name: Build
         run: cargo build --release --locked
+      - name: Keep the built dependencies
+        if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: *built
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: windows/target/clips
+      - name: Proof of both runtimes in one process
+        shell: bash
+        run: |
+          cargo build --release --locked --example both
+          ls -l target/release/*.dll target/release/examples
+          find target/release/build -name CMakeCache.txt | xargs grep -HE 'GGML_(NATIVE|AVX|SSE42|FMA|F16C|BMI)[A-Z0-9_]*:' | sed 's/.*build.//'
+          export PATH="$PWD/target/release:$PATH"
+          curl -fsSL -o sde.tar.xz https://downloadmirror.intel.com/915934/sde-external-10.8.0-2026-03-15-win.tar.xz
+          /c/Windows/System32/tar.exe -xf sde.tar.xz
+          ./sde-external-10.8.0-2026-03-15-win/sde.exe -nhm -- target/release/examples/both.exe || echo "SDE exit $?"
+          get() { for try in 1 2 3 4 5; do curl -fsSL -C - --speed-limit 100000 --speed-time 30 -o "$1" "https://huggingface.co/$2" && break; done; echo "$3 *$1" | sha256sum -c; }
+          get nano.gguf handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf 2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89
+          get nile.gguf mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
+          target/release/examples/both.exe nano.gguf nile.gguf target/clips/*.wav
+          rm *.gguf
       - name: Check that no Visual C++ runtime is needed
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -88,10 +123,6 @@ jobs:
           name: Masry-Dictate-Windows-installer
           path: windows/target/installer/*.exe
           if-no-files-found: error
-      - uses: actions/download-artifact@v8
-        with:
-          name: clips
-          path: windows/target/clips
       - name: Install a virtual audio cable
         uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
       - name: End-to-end test
