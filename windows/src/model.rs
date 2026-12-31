@@ -329,12 +329,11 @@ impl ModelFile {
         mut on_length: impl FnMut(u64),
     ) -> Result<(), String> {
         let partial = self.downloaded_size(directory);
-        if partial == self.size {
-            return self.install(directory, cancelled);
+        if partial != self.size {
+            let (download, start) = Self::request(agent, self.url, if partial < self.size { partial } else { 0 })?;
+            on_length(start);
+            self.save(download, start, directory, cancelled, on_length)?;
         }
-        let (download, start) = Self::request(agent, self.url, if partial < self.size { partial } else { 0 })?;
-        on_length(start);
-        self.save(download, start, directory, cancelled, on_length)?;
         self.install(directory, cancelled)
     }
 
@@ -363,7 +362,8 @@ impl ModelFile {
         Ok((response.into_body().into_reader(), 0))
     }
 
-    /// Writes `download` after the first `start` bytes of the partial file, which is kept if the download breaks off.
+    /// Completes the partial file by writing `download` after its first `start` bytes. It is kept if the download breaks
+    /// off or ends early, and deleted if there is more than the file's size.
     fn save(
         &self,
         download: impl Read,
@@ -381,7 +381,7 @@ impl ModelFile {
         let mut part = open().map_err(|error| storage_error(&error))?;
         let mut length = start;
         read_chunks(
-            download,
+            download.take(self.size - start + 1),
             cancelled,
             |error| unreachable_server(&error),
             |chunk| {
@@ -390,10 +390,22 @@ impl ModelFile {
                 part.write_all(chunk)
             },
         )?;
-        part.sync_all().map_err(|error| storage_error(&error))
+        part.sync_all().map_err(|error| storage_error(&error))?;
+        if length < self.size {
+            return Err("The model server ended the download early".to_string());
+        }
+        if length > self.size {
+            let _ = fs::remove_file(self.part(directory));
+            return Err(self.damaged());
+        }
+        Ok(())
     }
 
-    /// Puts the complete download in place, or deletes it if its size or hash is wrong.
+    fn damaged(&self) -> String {
+        format!("The downloaded file {} is damaged", self.download_name())
+    }
+
+    /// Puts the complete download in place, or deletes it if its hash is wrong.
     fn install(&self, directory: &Path, cancelled: &AtomicBool) -> Result<(), String> {
         let part = self.part(directory);
         let open = || File::open(&part).map_err(|error| storage_error(&error));
@@ -408,10 +420,9 @@ impl ModelFile {
             },
         )?;
         let sha256: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-        let damaged = format!("The downloaded file {} is damaged", self.download_name());
-        if self.downloaded_size(directory) != self.size || sha256 != self.sha256 {
+        if sha256 != self.sha256 {
             let _ = fs::remove_file(&part);
-            return Err(damaged);
+            return Err(self.damaged());
         }
         if !self.is_gzipped {
             return fs::rename(&part, self.path(directory)).map_err(|error| storage_error(&error));
@@ -420,7 +431,7 @@ impl ModelFile {
         let result = File::create(&unpacked)
             .map_err(|error| storage_error(&error))
             .and_then(|mut file| {
-                read_chunks(GzDecoder::new(open()?), cancelled, |_| damaged, |chunk| file.write_all(chunk))?;
+                read_chunks(GzDecoder::new(open()?), cancelled, |_| self.damaged(), |chunk| file.write_all(chunk))?;
                 file.sync_all().map_err(|error| storage_error(&error))
             })
             .and_then(|()| fs::rename(&unpacked, self.path(directory)).map_err(|error| storage_error(&error)));
@@ -531,6 +542,30 @@ mod tests {
         fs::write(file.part(directory.path()), &download[..10]).unwrap();
 
         let result = finish(&file, &download, 10, directory.path());
+
+        assert_eq!(result, Err("The downloaded file ar.tzf.gz is damaged".to_string()));
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_range_shorter_than_asked_for_keeps_the_partial_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let (download, file) = damaged_download();
+        fs::write(file.part(directory.path()), &download[..10]).unwrap();
+
+        let result = file.save(&download[10..20], 10, directory.path(), &AtomicBool::new(false), |_| {});
+
+        assert_eq!(result, Err("The model server ended the download early".to_string()));
+        assert_eq!(fs::read(file.part(directory.path())).unwrap(), download[..20]);
+    }
+
+    #[test]
+    fn a_body_longer_than_the_file_installs_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let (download, file) = damaged_download();
+        let endless = download.as_slice().chain(io::repeat(0));
+
+        let result = file.save(endless, 0, directory.path(), &AtomicBool::new(false), |_| {});
 
         assert_eq!(result, Err("The downloaded file ar.tzf.gz is damaged".to_string()));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
