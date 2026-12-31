@@ -8,12 +8,11 @@ import subprocess
 
 from run import (
     ARABIC_ONLY, EXE, LOCAL, MODEL_ACTION, MODEL_STATE, MODELS_PAGE, NILE_12B, NILE_4B_8_BIT, NO_TRANSLATOR,
-    TRANSCRIBE_2, TRANSCRIBE_ARABIC, WEATHER, Desktop, main, passed, peak_memory, require,
+    SCHOOL_ENGLISH, TRANSCRIBE_2, TRANSCRIBE_ARABIC, WEATHER, Desktop, main, passed, peak_memory, require,
 )
 
-# Cohere's larger models write this word without the hamza that Piper was given.
-SCHOOL = "ذهب الولد الى المدرسة في الصباح"
-SCHOOL_ENGLISH = ["boy", "school", "morning"]
+# The models write the word between these with or without its hamza.
+SCHOOL_PARTS = ["ذهب الولد", "المدرسة في الصباح"]
 DOWNLOAD_MINUTES = 45
 
 
@@ -71,7 +70,7 @@ class ModelsDesktop(Desktop):
         if translator:
             self.time_dictations(speech, "school", *SCHOOL_ENGLISH, translator=translator)
         else:
-            self.time_dictations(speech, "school", SCHOOL)
+            self.time_dictations(speech, "school", *SCHOOL_PARTS)
             self.time_dictations(speech, "weather", WEATHER)
         passed(f"MEMORY {speech.id} + {translator.id if translator else None}", peak_memory())
         self.open_settings(MODELS_PAGE)

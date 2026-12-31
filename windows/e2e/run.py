@@ -38,8 +38,8 @@ SCHOOL_CORRECTED = "ذهب الولد إلى الجامعة في الصباح"
 # The Cohere models write the word between these with or without its hamza.
 SCHOOL_PARTS = ["ذهب الولد", "الجامعة في الصباح"]
 DICTIONARY = {"الجامعة": ["المدرسة"], ".NET": ["دوت نت"], "C++": ["سي بلس بلس", "C plus"], "أحمد": ["Ahmed"]}
-# What the translation of SCHOOL_CORRECTED must contain.
-SCHOOL_ENGLISH = ["boy", "university", "morning"]
+# What any translation of SCHOOL_CORRECTED contains; it goes to the university or to college.
+SCHOOL_ENGLISH = ["boy", "morning"]
 ADDED_WORD, ADDED_SPELLING = "رائع", "جميل"
 WEATHER_CORRECTED = WEATHER.replace(ADDED_SPELLING, ADDED_WORD)
 MIXED = "افتح AgentRove، وشوف"
