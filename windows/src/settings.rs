@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dictionary::Dictionary;
 use crate::keys::DictationKey;
+use crate::translation::Language;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -13,6 +14,13 @@ pub struct Settings {
     pub dictation_key: DictationKey,
     /// The endpoint ID of the chosen microphone; `None` is the default one.
     pub microphone: Option<String>,
+    /// The ID of the chosen speech model.
+    pub speech: Option<String>,
+    /// The ID of the chosen translation model; `None` is Arabic only.
+    pub translator: Option<String>,
+    /// The output language; `None` is Egyptian Arabic.
+    pub target: Option<Language>,
+    pub accepted_gemma_terms: bool,
     pub dictionary: Dictionary,
 }
 

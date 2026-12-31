@@ -100,11 +100,11 @@ impl Notice {
         } else if !microphone.is_connected {
             ("No microphone is connected.", Page::Permissions, "&Open Permissions")
         } else {
-            match app.model() {
-                ModelStatus::Missing { .. } | ModelStatus::Downloading { .. } => {
+            match app.model_status() {
+                ModelStatus::Missing | ModelStatus::Downloading { .. } => {
                     ("No speech model is downloaded yet.", Page::Models, "&Open Models")
                 }
-                ModelStatus::LoadFailed(_) => ("The speech model failed to load.", Page::Models, "&Open Models"),
+                ModelStatus::Failed => ("The speech model failed to load.", Page::Models, "&Open Models"),
                 ModelStatus::Loading | ModelStatus::Ready => return None,
             }
         };

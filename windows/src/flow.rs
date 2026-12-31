@@ -2,6 +2,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::keys::DictationKey;
 use crate::model::ModelStatus;
+use crate::translation::Language;
 
 /// 0.4 s at 16 kHz; anything shorter is too short to hold speech.
 const MIN_SAMPLES: usize = 6_400;
@@ -71,7 +72,10 @@ impl Notice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Indicator {
     Listening,
-    Transcribing,
+    /// A dictation is being transcribed and, with a target, translated.
+    Working {
+        target: Option<Language>,
+    },
     Notice(Notice),
 }
 
@@ -79,18 +83,30 @@ impl Indicator {
     pub fn text(&self) -> String {
         match self {
             Self::Listening => "Listening".to_string(),
-            Self::Transcribing => "Transcribing…".to_string(),
+            Self::Working { target } => working_text(*target),
             Self::Notice(notice) => notice.text(),
         }
     }
 }
 
+/// What the indicator and the status line show while a dictation is being worked on.
+pub fn working_text(target: Option<Language>) -> String {
+    target.map_or("Transcribing…".to_string(), |target| format!("Preparing {} text…", target.name()))
+}
+
 /// What one recording produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dictation {
+    /// What was heard, with the dictionary applied.
     pub transcript: String,
-    /// The transcript with the dictionary applied: the text delivered.
-    pub output: String,
+    pub translation: Option<String>,
+}
+
+impl Dictation {
+    /// The text delivered.
+    pub fn output(&self) -> &str {
+        self.translation.as_ref().unwrap_or(&self.transcript)
+    }
 }
 
 /// The state of the desktop just before a result is delivered.
@@ -120,13 +136,16 @@ pub enum Action {
     },
     /// The recording's samples are then passed to `recorded`.
     StopRecording,
-    Transcribe {
+    /// The result is then passed to `finished`.
+    Dictate {
         id: u64,
         samples: Vec<f32>,
+        target: Option<Language>,
     },
     AppendHistory {
         key_up: SystemTime,
         dictation: Dictation,
+        target: Option<Language>,
     },
     /// Pass the desktop's state to `target`.
     CheckTarget {
@@ -155,6 +174,8 @@ struct Job {
     held: Duration,
     /// The window in the foreground at key-up, which the result is pasted into.
     destination: isize,
+    /// The language chosen at key-up.
+    target: Option<Language>,
     phase: Phase,
 }
 
@@ -162,7 +183,7 @@ enum Phase {
     /// The recorder hasn't handed over the samples yet.
     Stopping,
     Recorded(Vec<f32>),
-    Transcribing,
+    Working,
     Done(Dictation),
     Failed(String),
 }
@@ -183,7 +204,7 @@ enum Delivery {
     },
 }
 
-/// Hold-to-talk dictation: records while the key is held, transcribes recordings in key-up order, and delivers each
+/// Hold-to-talk dictation: records while the key is held, has recordings worked on in key-up order, and delivers each
 /// result once the key is up and the previous paste has finished.
 pub struct Flow {
     pub model: ModelStatus,
@@ -230,7 +251,7 @@ impl Flow {
     }
 
     /// Listening once a recording has lasted 0.2 s and audio has arrived, else the latest unexpired notice, else
-    /// transcribing while a job is unfinished.
+    /// the oldest unfinished job.
     pub fn indicator(&self, now: Instant) -> Option<Indicator> {
         if self.recording.as_ref().is_some_and(|it| it.has_audio && now >= it.start + LISTENING_DELAY) {
             return Some(Indicator::Listening);
@@ -242,26 +263,26 @@ impl Flow {
         }
         self.jobs
             .iter()
-            .any(|job| !matches!(job.phase, Phase::Done(_) | Phase::Failed(_)))
-            .then_some(Indicator::Transcribing)
+            .find(|job| !matches!(job.phase, Phase::Done(_) | Phase::Failed(_)))
+            .map(|job| Indicator::Working { target: job.target })
     }
 
     pub fn is_recording(&self) -> bool {
         self.recording.is_some()
     }
 
-    /// Whether a recording waits for its result or its delivery.
-    pub fn has_pending_work(&self) -> bool {
-        !self.jobs.is_empty()
+    /// What is shown for the next dictation to deliver, if any is unfinished or undelivered.
+    pub fn working_text(&self) -> Option<String> {
+        self.jobs.first().map(|job| working_text(job.target))
     }
 
     pub fn press(&mut self, now: Instant) -> Vec<Action> {
         self.key_is_down = true;
         let not_ready = match self.model {
             ModelStatus::Downloading { percent } => Some(Notice::Downloading { percent }),
-            ModelStatus::Missing { .. } => Some(Notice::NoModel),
+            ModelStatus::Missing => Some(Notice::NoModel),
             ModelStatus::Loading => Some(Notice::Loading),
-            ModelStatus::LoadFailed(_) => Some(Notice::LoadFailed),
+            ModelStatus::Failed => Some(Notice::LoadFailed),
             ModelStatus::Ready => None,
         };
         if let Some(notice) = not_ready {
@@ -296,11 +317,17 @@ impl Flow {
         self.take_actions()
     }
 
-    /// The dictation key went up while `destination` was the foreground window.
-    pub fn release(&mut self, destination: isize, key_up: SystemTime, now: Instant) -> Vec<Action> {
+    /// The dictation key went up while `destination` was the foreground window and results came out in `target`.
+    pub fn release(
+        &mut self,
+        destination: isize,
+        target: Option<Language>,
+        key_up: SystemTime,
+        now: Instant,
+    ) -> Vec<Action> {
         if let Some(recording) = self.recording.take() {
             let held = now - recording.start;
-            self.jobs.push(Job { id: recording.id, key_up, held, destination, phase: Phase::Stopping });
+            self.jobs.push(Job { id: recording.id, key_up, held, destination, target, phase: Phase::Stopping });
             self.actions.push(Action::StopRecording);
         }
         self.key_went_up(now);
@@ -338,7 +365,7 @@ impl Flow {
         self.take_actions()
     }
 
-    pub fn transcribed(&mut self, id: u64, result: Result<Dictation, String>, now: Instant) -> Vec<Action> {
+    pub fn finished(&mut self, id: u64, result: Result<Dictation, String>, now: Instant) -> Vec<Action> {
         self.set_phase(id, result.map_or_else(Phase::Failed, Phase::Done));
         self.advance(now);
         self.take_actions()
@@ -429,8 +456,12 @@ impl Flow {
             match &mut job.phase {
                 Phase::Stopping => break,
                 Phase::Recorded(samples) => {
-                    self.actions.push(Action::Transcribe { id: job.id, samples: std::mem::take(samples) });
-                    job.phase = Phase::Transcribing;
+                    self.actions.push(Action::Dictate {
+                        id: job.id,
+                        samples: std::mem::take(samples),
+                        target: job.target,
+                    });
+                    job.phase = Phase::Working;
                 }
                 _ => {}
             }
@@ -445,15 +476,15 @@ impl Flow {
                     self.last_error = Some(message);
                     self.show(Notice::Failed, now);
                 }
-                Phase::Done(dictation) if dictation.output.is_empty() => self.show(Notice::NoText, now),
+                Phase::Done(dictation) if dictation.output().is_empty() => self.show(Notice::NoText, now),
                 Phase::Done(dictation) => {
                     self.last_error = None;
-                    let text = dictation.output.clone();
-                    self.actions.push(Action::AppendHistory { key_up: job.key_up, dictation });
+                    let text = dictation.output().to_string();
+                    self.actions.push(Action::AppendHistory { key_up: job.key_up, dictation, target: job.target });
                     self.actions.push(Action::CheckTarget { destination: job.destination });
                     self.delivery = Delivery::Checking { text, destination: job.destination, since: now };
                 }
-                Phase::Stopping | Phase::Recorded(_) | Phase::Transcribing => unreachable!("the job is finished"),
+                Phase::Stopping | Phase::Recorded(_) | Phase::Working => unreachable!("the job is finished"),
             }
         }
     }
@@ -494,20 +525,20 @@ mod tests {
     }
 
     fn dictation(text: &str) -> Result<Dictation, String> {
-        Ok(Dictation { transcript: text.to_string(), output: text.to_string() })
+        Ok(Dictation { transcript: text.to_string(), translation: None })
     }
 
     /// Records and releases over `WINDOW`, leaving recording `id` with the engine.
     fn record(flow: &mut Flow, id: u64, now: Instant) {
         assert_eq!(flow.press(now), [Action::StartRecording { id }]);
-        assert_eq!(flow.release(WINDOW, SystemTime::UNIX_EPOCH, now), [Action::StopRecording]);
+        assert_eq!(flow.release(WINDOW, None, SystemTime::UNIX_EPOCH, now), [Action::StopRecording]);
         let samples = vec![0.0; MIN_SAMPLES];
-        assert_eq!(flow.recorded(id, samples.clone(), now), [Action::Transcribe { id, samples }]);
+        assert_eq!(flow.recorded(id, samples.clone(), now), [Action::Dictate { id, samples, target: None }]);
     }
 
     fn delivery(text: &str) -> [Action; 2] {
         [
-            Action::AppendHistory { key_up: SystemTime::UNIX_EPOCH, dictation: dictation(text).unwrap() },
+            Action::AppendHistory { key_up: SystemTime::UNIX_EPOCH, dictation: dictation(text).unwrap(), target: None },
             Action::CheckTarget { destination: WINDOW },
         ]
     }
@@ -522,11 +553,11 @@ mod tests {
         record(&mut flow, 0, now);
         record(&mut flow, 1, now);
         flow.press(now);
-        assert_eq!(flow.transcribed(1, dictation("second"), now), []);
-        assert_eq!(flow.transcribed(0, dictation("first"), now), []);
+        assert_eq!(flow.finished(1, dictation("second"), now), []);
+        assert_eq!(flow.finished(0, dictation("first"), now), []);
         let mut expected = vec![Action::StopRecording];
         expected.extend(delivery("first"));
-        assert_eq!(flow.release(WINDOW, SystemTime::UNIX_EPOCH, now), expected);
+        assert_eq!(flow.release(WINDOW, None, SystemTime::UNIX_EPOCH, now), expected);
     }
 
     #[test]
@@ -534,10 +565,10 @@ mod tests {
         let (mut flow, now) = (flow(), Instant::now());
         record(&mut flow, 0, now);
         record(&mut flow, 1, now);
-        flow.transcribed(0, dictation("first"), now);
+        flow.finished(0, dictation("first"), now);
         assert_eq!(flow.target(target(WINDOW), now), [paste("first")]);
         flow.paste_sent(now);
-        assert_eq!(flow.transcribed(1, dictation("second"), now), []);
+        assert_eq!(flow.finished(1, dictation("second"), now), []);
         assert_eq!(flow.tick(now + Duration::from_millis(499)), []);
         let mut expected = vec![Action::RestoreClipboard];
         expected.extend(delivery("second"));
@@ -548,7 +579,7 @@ mod tests {
     fn the_restore_delay_counts_from_the_sent_paste() {
         let (mut flow, now) = (flow(), Instant::now());
         record(&mut flow, 0, now);
-        flow.transcribed(0, dictation("text"), now);
+        flow.finished(0, dictation("text"), now);
         assert_eq!(flow.target(target(WINDOW), now), [paste("text")]);
         let sent = now + RESTORE_DELAY + Duration::from_millis(100);
         flow.paste_sent(sent);
@@ -560,7 +591,7 @@ mod tests {
     fn a_changed_foreground_window_copies_instead_of_pasting() {
         let (mut flow, now) = (flow(), Instant::now());
         record(&mut flow, 0, now);
-        assert_eq!(flow.transcribed(0, dictation("text"), now), delivery("text"));
+        assert_eq!(flow.finished(0, dictation("text"), now), delivery("text"));
         assert_eq!(flow.target(target(WINDOW + 1), now), [Action::Copy("text".to_string())]);
         assert_eq!(flow.indicator(now), Some(Indicator::Notice(Notice::AppChanged)));
     }
@@ -571,7 +602,7 @@ mod tests {
         flow.model = ModelStatus::Loading;
         assert_eq!(flow.press(now), []);
         assert_eq!(flow.indicator(now), Some(Indicator::Notice(Notice::Loading)));
-        assert_eq!(flow.release(WINDOW, SystemTime::UNIX_EPOCH, now), []);
+        assert_eq!(flow.release(WINDOW, None, SystemTime::UNIX_EPOCH, now), []);
     }
 
     #[test]
@@ -580,25 +611,25 @@ mod tests {
         record(&mut flow, 0, now);
         record(&mut flow, 1, now);
         record(&mut flow, 2, now);
-        assert_eq!(flow.transcribed(0, dictation(""), now), []);
+        assert_eq!(flow.finished(0, dictation(""), now), []);
         assert_eq!(flow.indicator(now), Some(Indicator::Notice(Notice::NoText)));
-        assert_eq!(flow.transcribed(1, Err("out of memory".to_string()), now), []);
+        assert_eq!(flow.finished(1, Err("out of memory".to_string()), now), []);
         assert_eq!(flow.last_error.as_deref(), Some("out of memory"));
-        assert_eq!(flow.transcribed(2, dictation("text"), now), delivery("text"));
+        assert_eq!(flow.finished(2, dictation("text"), now), delivery("text"));
     }
 
     #[test]
     fn recordings_under_four_tenths_of_a_second_give_the_hint() {
         let (mut flow, now) = (flow(), Instant::now());
         flow.press(now);
-        flow.release(WINDOW, SystemTime::UNIX_EPOCH, now);
+        flow.release(WINDOW, None, SystemTime::UNIX_EPOCH, now);
         assert_eq!(flow.recorded(0, vec![0.0; 6_399], now), []);
         assert_eq!(flow.indicator(now), Some(Indicator::Notice(Notice::Hint(DictationKey::RightControl))));
 
         flow.press(now);
-        flow.release(WINDOW, SystemTime::UNIX_EPOCH, now);
+        flow.release(WINDOW, None, SystemTime::UNIX_EPOCH, now);
         let samples = vec![0.0; 6_400];
-        assert_eq!(flow.recorded(1, samples.clone(), now), [Action::Transcribe { id: 1, samples }]);
+        assert_eq!(flow.recorded(1, samples.clone(), now), [Action::Dictate { id: 1, samples, target: None }]);
     }
 
     #[test]
@@ -609,7 +640,7 @@ mod tests {
             let (mut flow, start) = (flow(), Instant::now());
             let now = start + Duration::from_millis(held);
             flow.press(start);
-            flow.release(WINDOW, SystemTime::UNIX_EPOCH, now);
+            flow.release(WINDOW, None, SystemTime::UNIX_EPOCH, now);
             assert_eq!(flow.recorded(0, samples_in_300_ms.clone(), now), []);
             assert_eq!(flow.indicator(now), Some(Indicator::Notice(notice)));
         }

@@ -3,6 +3,7 @@
 mod app;
 mod autostart;
 mod clipboard;
+mod cohere;
 mod dialog;
 mod dictionary_page;
 mod engine;
@@ -19,6 +20,7 @@ mod recorder;
 mod rows;
 mod settings_window;
 mod status;
+mod translator;
 mod tray;
 
 use std::cell::{Cell, RefCell};
@@ -138,7 +140,7 @@ fn run(at_login: bool) -> Result<()> {
             None,
         )?;
         let app = App::new(window)?;
-        let is_model_missing = matches!(app.model(), ModelStatus::Missing { .. });
+        let is_model_missing = app.model_status() == ModelStatus::Missing;
         APP.set(Some(app));
         if !at_login {
             settings_window::show(is_model_missing.then_some(Page::Models));
@@ -196,6 +198,12 @@ fn show_menu(window: HWND) {
         }
         Some(Command::CopyError) => {
             with_app(|app| app.copy_last_error());
+        }
+        Some(Command::Output(target)) => {
+            let changed = with_app(|app| app.choose_target(target));
+            if let Some(Err(message)) = changed {
+                dialog::show_error(window, &message);
+            }
         }
         Some(Command::Settings(page)) => settings_window::show(page),
         Some(Command::Quit) => {

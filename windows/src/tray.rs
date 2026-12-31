@@ -1,4 +1,5 @@
-use masry_dictate::history::HistoryEntry;
+use masry_dictate::history::{ARABIC, HistoryEntry};
+use masry_dictate::translation::Language;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
@@ -6,10 +7,10 @@ use windows::Win32::UI::Shell::{
     NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, HICON, HMENU, IMAGE_ICON,
-    LR_DEFAULTCOLOR, LoadImageW, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON, SM_CYSMICON,
-    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
-    WM_CONTEXTMENU, WM_NULL,
+    AppendMenuW, CheckMenuItem, CreatePopupMenu, DestroyMenu, GetCursorPos, GetMenuItemCount, GetSystemMetrics, HICON,
+    HMENU, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MF_BYPOSITION, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, PostMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_NULL,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -28,8 +29,12 @@ const COPY_ERROR: usize = 2;
 const HISTORY: usize = 3;
 const SETTINGS: usize = 4;
 const QUIT: usize = 5;
+const ARABIC_OUTPUT: usize = 6;
+const SET_UP_TRANSLATION: usize = 7;
 /// The first of the recent results.
 const RECENT: usize = 10;
+/// The first of the output languages.
+const OUTPUT: usize = 20;
 /// Around a menu title, they set its direction.
 const RIGHT_TO_LEFT_EMBEDDING: char = '\u{202B}';
 const POP_DIRECTION: char = '\u{202C}';
@@ -38,6 +43,8 @@ pub enum Command {
     /// Copy the output of this one of the recent entries.
     CopyRecent(usize),
     CopyError,
+    /// Have results come out in the language, or in Egyptian Arabic.
+    Output(Option<Language>),
     /// Open Settings, on the given page or the one shown last.
     Settings(Option<Page>),
     Quit,
@@ -52,6 +59,9 @@ pub struct MenuState {
     pub last_error: Option<String>,
     /// Why the last history entry wasn't saved.
     pub history_error: Option<String>,
+    pub has_translator: bool,
+    /// The language results come out in, if not Egyptian Arabic.
+    pub target: Option<Language>,
 }
 
 pub struct Tray {
@@ -133,12 +143,27 @@ pub fn show_menu(window: HWND, state: &MenuState) -> Option<Command> {
         separate(recent);
         add(recent, HISTORY, "Show History…");
 
+        // Destroyed with the menu.
+        let output = CreatePopupMenu().ok()?;
+        add_choice(output, ARABIC_OUTPUT, &format!("{ARABIC} (no translation)"), state.target.is_none());
+        separate(output);
+        for (index, language) in Language::ALL.into_iter().enumerate() {
+            let command = if state.has_translator { OUTPUT + index } else { 0 };
+            add_choice(output, command, language.name(), state.target == Some(language));
+        }
+        if !state.has_translator {
+            separate(output);
+            add(output, SET_UP_TRANSLATION, "Set Up Translation…");
+        }
+
         let menu = CreatePopupMenu().ok()?;
         add(menu, if state.status.opens().is_some() { STATUS } else { 0 }, &state.status.text());
         if let Some(hint) = &state.key_hint {
             add(menu, 0, hint);
         }
         separate(menu);
+        let title = HSTRING::from(format!("Output: {}", state.target.map_or(ARABIC, Language::name)));
+        let _ = AppendMenuW(menu, MF_POPUP, output.0 as usize, &title);
         let _ = AppendMenuW(menu, MF_POPUP, recent.0 as usize, w!("Recent"));
         if let Some(error) = &state.last_error {
             add(menu, COPY_ERROR, &format!("Last error: {}", error.chars().take(ERROR_LENGTH).collect::<String>()));
@@ -166,6 +191,9 @@ pub fn show_menu(window: HWND, state: &MenuState) -> Option<Command> {
         HISTORY => Some(Command::Settings(Some(Page::History))),
         SETTINGS => Some(Command::Settings(None)),
         QUIT => Some(Command::Quit),
+        ARABIC_OUTPUT => Some(Command::Output(None)),
+        SET_UP_TRANSLATION => Some(Command::Settings(Some(Page::Models))),
+        OUTPUT.. => Some(Command::Output(Some(Language::ALL[chosen - OUTPUT]))),
         RECENT.. => Some(Command::CopyRecent(chosen - RECENT)),
         _ => None,
     }
@@ -175,6 +203,14 @@ pub fn show_menu(window: HWND, state: &MenuState) -> Option<Command> {
 fn add(menu: HMENU, command: usize, title: &str) {
     let flags = if command == 0 { MF_STRING | MF_GRAYED } else { MF_STRING };
     let _ = unsafe { AppendMenuW(menu, flags, command, &HSTRING::from(title.replace('&', "&&"))) };
+}
+
+fn add_choice(menu: HMENU, command: usize, title: &str, is_chosen: bool) {
+    add(menu, command, title);
+    if is_chosen {
+        let last = unsafe { GetMenuItemCount(Some(menu)) } - 1;
+        unsafe { CheckMenuItem(menu, last as u32, (MF_BYPOSITION | MF_CHECKED).0) };
+    }
 }
 
 fn separate(menu: HMENU) {

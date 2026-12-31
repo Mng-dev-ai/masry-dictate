@@ -12,11 +12,13 @@ use unicode_normalization::char::is_combining_mark;
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
-use crate::model::CATALOG;
+use crate::flow::Dictation;
+use crate::model::Model;
+use crate::translation::Language;
 
 /// ISO 8601 in UTC, as the Mac app writes it.
 const DATE_FORMAT: StaticFormatDescription = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
-const ARABIC: &str = "Egyptian Arabic";
+pub const ARABIC: &str = "Egyptian Arabic";
 /// How many characters of an output its preview shows.
 const PREVIEW_LENGTH: usize = 60;
 
@@ -34,15 +36,24 @@ pub struct HistoryEntry {
 }
 
 impl HistoryEntry {
-    pub fn new(key_up: SystemTime, output: String, transcript: String) -> Self {
+    /// `speech` and `translator` are the models in use; the entry only names `target` and `translator` if the dictation
+    /// was translated.
+    pub fn new(
+        key_up: SystemTime,
+        dictation: Dictation,
+        target: Option<Language>,
+        speech: &Model,
+        translator: Option<&Model>,
+    ) -> Self {
+        let is_translated = dictation.translation.is_some();
         Self {
             id: Uuid::new_v4().hyphenated().to_string().to_uppercase(),
             date: OffsetDateTime::from(key_up).format(DATE_FORMAT).expect("the format has only date and time parts"),
-            output,
-            transcript,
-            language: None,
-            speech: CATALOG[0].repo.to_string(),
-            translator: None,
+            output: dictation.output().to_string(),
+            transcript: dictation.transcript,
+            language: target.filter(|_| is_translated).map(|target| target.name().to_string()),
+            speech: speech.id.to_string(),
+            translator: translator.filter(|_| is_translated).map(|model| model.id.to_string()),
         }
     }
 
@@ -56,7 +67,10 @@ impl HistoryEntry {
         let models: Vec<&str> = [Some(&self.speech), self.translator.as_ref()]
             .into_iter()
             .flatten()
-            .map(|repo| repo.rsplit('/').next().unwrap_or(repo))
+            .map(|id| match Model::all().find(|model| model.id == id) {
+                Some(model) => model.short_name,
+                None => id.rsplit('/').next().unwrap_or(id),
+            })
             .collect();
         format!("{} · {}", self.language.as_deref().unwrap_or(ARABIC), models.join(" + "))
     }
@@ -136,21 +150,28 @@ fn complete_length(bytes: &[u8]) -> usize {
 mod tests {
     use super::*;
 
-    use serde_json::Value;
+    use serde_json::{Value, json};
+
+    use crate::model::{SPEECH_MODELS, TRANSLATORS};
 
     const MAC_LINE: &str = r#"{"speech":"TelegramMessenger\/TinyASR","id":"3F2504E0-4F89-41D3-9A0C-0305E82C3301","translator":null,"output":"أهلا","date":"2026-12-21T09:00:00Z","transcript":"أهلا","language":null}"#;
+
+    fn arabic(text: &str) -> HistoryEntry {
+        let dictation = Dictation { transcript: text.to_string(), translation: None };
+        HistoryEntry::new(SystemTime::UNIX_EPOCH, dictation, Some(Language::English), &SPEECH_MODELS[0], None)
+    }
 
     #[test]
     fn a_mac_line_loads_and_a_written_line_has_every_key() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("History.jsonl");
         fs::write(&file, format!("{MAC_LINE}\nnot json\n")).unwrap();
-        append(&file, &HistoryEntry::new(SystemTime::UNIX_EPOCH, "Ali".to_string(), "علي".to_string())).unwrap();
+        append(&file, &arabic("علي")).unwrap();
 
         let entries = load(&file);
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].output, "أهلا");
-        assert_eq!(entries[0].speech, CATALOG[0].repo);
+        assert_eq!(entries[0].speech, SPEECH_MODELS[0].id);
 
         let written: Value = serde_json::from_str(fs::read_to_string(&file).unwrap().lines().last().unwrap()).unwrap();
         let mut keys: Vec<_> = written.as_object().unwrap().keys().collect();
@@ -162,11 +183,35 @@ mod tests {
     }
 
     #[test]
+    fn a_translation_is_written_with_every_key_and_loads_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("History.jsonl");
+        let dictation = Dictation { transcript: "أهلا".to_string(), translation: Some("Hello".to_string()) };
+        let (speech, translator) = (&SPEECH_MODELS[1], &TRANSLATORS[2]);
+        let entry =
+            HistoryEntry::new(SystemTime::UNIX_EPOCH, dictation, Some(Language::English), speech, Some(translator));
+        append(&file, &entry).unwrap();
+
+        let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let expected = json!({
+            "id": entry.id,
+            "date": "1970-01-01T00:00:00Z",
+            "output": "Hello",
+            "transcript": "أهلا",
+            "language": "English",
+            "speech": speech.id,
+            "translator": translator.id,
+        });
+        assert_eq!(written, expected);
+        assert_eq!(load(&file), [entry]);
+    }
+
+    #[test]
     fn an_unfinished_last_line_is_cut_before_the_append() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("History.jsonl");
         fs::write(&file, format!("{MAC_LINE}\n{{\"id\":\"3F25")).unwrap();
-        append(&file, &HistoryEntry::new(SystemTime::UNIX_EPOCH, "تاني".to_string(), "تاني".to_string())).unwrap();
+        append(&file, &arabic("تاني")).unwrap();
 
         let outputs: Vec<_> = load(&file).into_iter().map(|entry| entry.output).collect();
         assert_eq!(outputs, ["أهلا", "تاني"]);
@@ -175,8 +220,7 @@ mod tests {
 
     #[test]
     fn a_search_ignores_diacritics() {
-        let entry = |text: &str| HistoryEntry::new(SystemTime::UNIX_EPOCH, text.to_string(), text.to_string());
-        let entries = [entry("مَرْحَبًا"), entry("أهلا"), entry("قال مَرْحَبًا")];
+        let entries = [arabic("مَرْحَبًا"), arabic("أهلا"), arabic("قال مَرْحَبًا")];
         assert_eq!(matching(&entries, "مرحبا"), [2, 0]);
     }
 }

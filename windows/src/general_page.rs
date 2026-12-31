@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 
+use masry_dictate::history::ARABIC;
 use masry_dictate::keys::DictationKey;
+use masry_dictate::translation::Language;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -9,13 +11,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::HSTRING;
 
-use crate::dialog::{control, send, show_error};
+use crate::dialog::{control, send, set_enabled, set_text, show_error};
 use crate::recorder::Microphone;
+use crate::settings_window::WM_MODEL_CHANGED;
 use crate::{autostart, with_app};
 
 const KEY: i32 = 1101;
 const MICROPHONE: i32 = 1102;
 const START_AT_LOGIN: i32 = 1103;
+const OUTPUT: i32 = 1104;
+const TRANSLATOR: i32 = 1105;
 
 thread_local! {
     /// The endpoint IDs behind the rows of the microphone list; `None` is the default microphone.
@@ -25,6 +30,7 @@ thread_local! {
 pub unsafe extern "system" fn on_message(page: HWND, message: u32, wparam: WPARAM, _: LPARAM) -> isize {
     match message {
         WM_INITDIALOG => fill(page),
+        WM_MODEL_CHANGED => show_output(page),
         WM_COMMAND => on_command(page, (wparam.0 & 0xFFFF) as i32, (wparam.0 >> 16) as u32),
         _ => return 0,
     }
@@ -37,6 +43,7 @@ fn on_command(page: HWND, id: i32, notification: u32) {
         (KEY, CBN_SELCHANGE | CBN_CLOSEUP) => choose_key(page),
         (MICROPHONE, CBN_DROPDOWN) => fill_microphones(page),
         (MICROPHONE, CBN_SELCHANGE | CBN_CLOSEUP) => choose_microphone(page),
+        (OUTPUT, CBN_SELCHANGE | CBN_CLOSEUP) => choose_output(page),
         (START_AT_LOGIN, BN_CLICKED) => {
             let enabled = send(control(page, START_AT_LOGIN), BM_GETCHECK, 0, 0).0 == BST_CHECKED.0 as isize;
             if let Err(error) = autostart::set_enabled(enabled) {
@@ -57,6 +64,11 @@ fn fill(page: HWND) {
         }
     }
     fill_microphones(page);
+    add_row(control(page, OUTPUT), ARABIC);
+    for language in Language::ALL {
+        add_row(control(page, OUTPUT), language.name());
+    }
+    show_output(page);
     show_start_at_login(page);
 }
 
@@ -95,6 +107,26 @@ fn choose_microphone(page: HWND) {
     if let Some(id) = selected_row(page, MICROPHONE).map(|row| MICROPHONE_IDS.with_borrow(|ids| ids[row].clone())) {
         change(page, |app| (app.settings().microphone != id).then(|| app.change_settings(|it| it.microphone = id)));
     }
+}
+
+fn choose_output(page: HWND) {
+    if let Some(row) = selected_row(page, OUTPUT) {
+        let target = row.checked_sub(1).map(|index| Language::ALL[index]);
+        change(page, |app| (app.target() != target).then(|| app.choose_target(target)));
+    }
+}
+
+fn show_output(page: HWND) {
+    let state = with_app(|app| (app.target(), app.models().translator.map(|translator| translator.name)));
+    let Some((target, translator)) = state else { return };
+    let row = target.and_then(|target| Language::ALL.iter().position(|&language| language == target));
+    send(control(page, OUTPUT), CB_SETCURSEL, row.map_or(0, |index| index + 1), 0);
+    set_enabled(control(page, OUTPUT), translator.is_some());
+    let hint = match translator {
+        Some(name) => format!("Translated by {name}."),
+        None => "Translation needs a model from Models.".to_string(),
+    };
+    set_text(control(page, TRANSLATOR), &hint);
 }
 
 fn change(page: HWND, body: impl FnOnce(&mut crate::app::App) -> Option<Result<(), String>>) {

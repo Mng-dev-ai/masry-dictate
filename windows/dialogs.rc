@@ -1,7 +1,8 @@
 #include <winresrc.h>
 #include <commctrl.h>
 
-// The numbers match the constants in settings_window.rs and the page files.
+// The numbers match the constants in settings_window.rs and the page files. Invisible left-to-right marks in the texts
+// keep Arabic letters in a list in the order they are read.
 
 100 DIALOGEX 0, 0, 440, 312
 STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
@@ -26,7 +27,10 @@ BEGIN
     LTEXT "Hold to record. Pressing another key while holding cancels.", -1, 98, 47, 310, 10
     LTEXT "&Microphone:", -1, 10, 70, 84, 10
     COMBOBOX 1102, 98, 68, 310, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX "&Start at login", 1103, 98, 92, 200, 12, WS_TABSTOP
+    LTEXT "&Output language:", -1, 10, 94, 84, 10
+    COMBOBOX 1104, 98, 92, 130, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", 1105, 98, 109, 310, 10
+    AUTOCHECKBOX "&Start at login", 1103, 98, 132, 200, 12, WS_TABSTOP
 END
 
 102 DIALOGEX 0, 0, 418, 258
@@ -52,8 +56,8 @@ BEGIN
     PUSHBUTTON "Remove", 1224, 344, 142, 50, 14, WS_TABSTOP
     SCROLLBAR 1204, 398, 70, 10, 86, SBS_VERT | WS_TABSTOP
     PUSHBUTTON "&Add spelling", 1205, 208, 162, 66, 14, WS_TABSTOP
-    LTEXT "Matching is exact: add each wrong spelling you see, without the punctuation around it.", -1, 208, 182, 200, 20
-    LTEXT "", 1206, 208, 206, 200, 28, SS_NOPREFIX
+    LTEXT "Matching is exact. Add each wrong spelling you see, without the punctuation around it; copy it from History. A spelling with ال‎, و‎ or ب attached is a separate spelling.", -1, 208, 181, 200, 30
+    LTEXT "", 1206, 208, 213, 200, 22, SS_NOPREFIX
     PUSHBUTTON "&Save", 1207, 208, 238, 60, 14, WS_TABSTOP
     PUSHBUTTON "Cance&l", 1208, 272, 238, 60, 14, WS_TABSTOP
     PUSHBUTTON "&Delete", 1209, 348, 238, 60, 14, WS_TABSTOP
@@ -70,19 +74,21 @@ BEGIN
     PUSHBUTTON "Clear &All…", 1303, 348, 10, 60, 14, WS_TABSTOP
     CONTROL "Dictations", 1304, WC_LISTVIEW, LVS_REPORT | LVS_OWNERDATA | LVS_OWNERDRAWFIXED | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 10, 32, 398, 126
     CONTROL "", 1305, "RICHEDIT50W", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_BORDER | WS_TABSTOP, 10, 166, 398, 66
+    CONTROL "", 1308, "RICHEDIT50W", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_BORDER | WS_TABSTOP | NOT WS_VISIBLE, 10, 202, 398, 30
     PUSHBUTTON "&Copy", 1306, 10, 238, 60, 14, WS_TABSTOP
     LTEXT "", 1307, 78, 241, 330, 10, SS_NOPREFIX
 END
 
 104 DIALOGEX 0, 0, 418, 258
-STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VSCROLL
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Segoe UI"
 BEGIN
-    LTEXT "", 1401, 10, 10, 398, 10, SS_NOPREFIX
-    LTEXT "Download a speech model to start dictating. TinyASR Arabic is the smallest.", 1402, 10, 26, 398, 10, NOT WS_VISIBLE
-    LTEXT "Speech (pick one)", -1, 10, 46, 398, 10
-    LTEXT "Models are stored on this PC only.", -1, 10, 238, 398, 10
+    LTEXT "", 1401, 10, 10, 388, 10, SS_NOPREFIX
+    LTEXT "Download a speech model to start dictating. TinyASR Arabic is the smallest.", 1402, 10, 24, 388, 10, NOT WS_VISIBLE
+    LTEXT "Speech (pick one)", -1, 10, 42, 388, 10
+    LTEXT "", 1403, 10, 252, 388, 10
+    LTEXT "Without a translation model, dictation types the Egyptian Arabic transcript. Models are stored on this PC only.", -1, 10, 440, 388, 20
 END
 
 105 DIALOGEX 0, 0, 418, 258
@@ -101,16 +107,17 @@ BEGIN
 END
 
 // A row of the Models page.
-106 DIALOGEX 0, 0, 398, 72
+106 DIALOGEX 0, 0, 388, 46
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Segoe UI"
 BEGIN
-    RADIOBUTTON "", 1411, 0, 0, 240, 12, WS_TABSTOP
-    RTEXT "", 1413, 244, 2, 150, 10
-    LTEXT "", 1412, 12, 14, 386, 10, SS_NOPREFIX
-    LTEXT "", 1414, 12, 26, 386, 20, SS_NOPREFIX
-    CONTROL "", 1415, PROGRESS_CLASS, NOT WS_VISIBLE, 12, 32, 382, 8
-    PUSHBUTTON "", 1416, 12, 50, 60, 14, WS_TABSTOP | NOT WS_VISIBLE
-    PUSHBUTTON "De&lete", 1417, 334, 50, 60, 14, WS_TABSTOP | NOT WS_VISIBLE
+    RADIOBUTTON "", 1411, 0, 0, 130, 12, WS_TABSTOP | BS_NOTIFY
+    LTEXT "", 1418, 134, 2, 110, 10
+    RTEXT "", 1413, 248, 2, 140, 10
+    LTEXT "", 1412, 12, 14, 312, 10, SS_NOPREFIX
+    LTEXT "", 1414, 12, 25, 312, 20, SS_NOPREFIX
+    CONTROL "", 1415, PROGRESS_CLASS, NOT WS_VISIBLE, 12, 28, 306, 7
+    PUSHBUTTON "", 1416, 328, 14, 60, 14, WS_TABSTOP | BS_NOTIFY | NOT WS_VISIBLE
+    PUSHBUTTON "De&lete", 1417, 328, 30, 60, 14, WS_TABSTOP | BS_NOTIFY | NOT WS_VISIBLE
 END

@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use masry_dictate::history::{self, HistoryEntry};
 use time::{Date, PrimitiveDateTime};
-use windows::Win32::Foundation::{HWND, LPARAM, SYSTEMTIME, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, SYSTEMTIME, WPARAM};
 use windows::Win32::Globalization::{DATE_LONGDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
@@ -10,12 +10,12 @@ use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT, LVIS_SELECTED, LVN_GETDISPINFOW, LVN_ITEMCHANGED, NMHDR, NMLISTVIEW, NMLVDISPINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BN_CLICKED, EN_CHANGE, IDOK, KillTimer, MB_DEFBUTTON2, MB_ICONWARNING, MB_OKCANCEL, MessageBoxW, SetTimer,
-    WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG, WM_NOTIFY, WM_TIMER,
+    BN_CLICKED, EN_CHANGE, IDOK, KillTimer, MB_DEFBUTTON2, MB_ICONWARNING, MB_OKCANCEL, MapDialogRect, MessageBoxW,
+    SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, WM_COMMAND, WM_DRAWITEM, WM_INITDIALOG, WM_NOTIFY, WM_TIMER,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use crate::dialog::{control, set_enabled, set_text, set_up_field, show_error, text};
+use crate::dialog::{control, set_enabled, set_text, set_up_field, set_visible, show_error, text};
 use crate::settings_window::WM_HISTORY_CHANGED;
 use crate::{clipboard, rows, with_app};
 
@@ -26,6 +26,11 @@ const LIST: i32 = 1304;
 const FULL_TEXT: i32 = 1305;
 const COPY: i32 = 1306;
 const NOTE: i32 = 1307;
+/// The transcript below a translation.
+const TRANSCRIPT: i32 = 1308;
+/// The full text's place in dialog units, without and with a transcript below it.
+const FULL_TEXT_ALONE: RECT = RECT { left: 10, top: 166, right: 408, bottom: 232 };
+const FULL_TEXT_ABOVE: RECT = RECT { bottom: 198, ..FULL_TEXT_ALONE };
 const COPIED_TIMER: usize = 1;
 /// How long the Copy button says "Copied".
 const COPIED_MS: u32 = 1_000;
@@ -75,6 +80,7 @@ pub unsafe extern "system" fn on_message(page: HWND, message: u32, wparam: WPARA
         WM_INITDIALOG => {
             set_up_field(control(page, SEARCH));
             set_up_field(control(page, FULL_TEXT));
+            set_up_field(control(page, TRANSCRIPT));
             rows::add_columns(control(page, LIST), 38, ["Time and model", "Text"]);
             CONTENTS.take();
             load(page);
@@ -181,12 +187,23 @@ fn search(page: HWND) {
 
 fn show_selected(page: HWND) {
     let index = rows::selected(control(page, LIST));
-    let output = CONTENTS.with_borrow_mut(|contents| {
+    let (output, transcript) = CONTENTS.with_borrow_mut(|contents| {
         contents.selected = index.and_then(|index| contents.entry(index)).cloned();
-        contents.selected.as_ref().map(|entry| entry.output.clone())
+        let entry = contents.selected.as_ref();
+        let transcript = entry.filter(|entry| entry.language.is_some()).map(|entry| entry.transcript.clone());
+        (entry.map(|entry| entry.output.clone()), transcript)
     });
     set_enabled(control(page, COPY), output.is_some());
     set_text(control(page, FULL_TEXT), &output.unwrap_or_default());
+
+    let mut area = if transcript.is_some() { FULL_TEXT_ABOVE } else { FULL_TEXT_ALONE };
+    unsafe {
+        let _ = MapDialogRect(page, &mut area);
+        let (width, height) = (area.right - area.left, area.bottom - area.top);
+        let _ = SetWindowPos(control(page, FULL_TEXT), None, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER);
+    }
+    set_visible(control(page, TRANSCRIPT), transcript.is_some());
+    set_text(control(page, TRANSCRIPT), &transcript.unwrap_or_default());
 }
 
 fn clear(page: HWND) {

@@ -15,7 +15,12 @@ use crate::machine;
 
 const MAX_TOKENS: usize = 600;
 
-static BACKEND: LazyLock<LlamaBackend> = LazyLock::new(|| LlamaBackend::init().expect("only initialized here"));
+static BACKEND: LazyLock<LlamaBackend> = LazyLock::new(|| {
+    let mut backend = LlamaBackend::init().expect("only initialized here");
+    // It would write a line for every token.
+    backend.void_logs();
+    backend
+});
 
 /// One of the Nile-Chat models, run on the CPU by llama.cpp.
 pub struct Translator {

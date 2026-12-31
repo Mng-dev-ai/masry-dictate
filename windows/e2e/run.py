@@ -1,4 +1,6 @@
-"""Drives the installed app on a Windows desktop: python run.py INSTALLER CLIPS_FOLDER OUTPUT_FOLDER
+"""Drives the installed app on a Windows desktop: python run.py INSTALLER CLIPS_FOLDER OUTPUT_FOLDER [--translate]
+
+With --translate it also downloads the smallest translation model and uses it.
 
 The default playback device must be a virtual cable that feeds the default microphone.
 """
@@ -15,6 +17,7 @@ import wave
 import winreg
 import winsound
 from ctypes import wintypes
+from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import ImageGrab
@@ -33,6 +36,8 @@ WEATHER = "الجو جميل اليوم في مدينة القاهرة"
 SCHOOL_HEARD = "ذهب الولد إلى المدرسة في الصباح"
 SCHOOL_CORRECTED = "ذهب الولد إلى الجامعة في الصباح"
 DICTIONARY = {"الجامعة": ["المدرسة"], ".NET": ["دوت نت"], "C++": ["سي بلس بلس", "C plus"], "أحمد": ["Ahmed"]}
+# What the translation of SCHOOL_CORRECTED must contain.
+SCHOOL_ENGLISH = ["boy", "university", "morning"]
 ADDED_WORD, ADDED_SPELLING = "رائع", "جميل"
 WEATHER_CORRECTED = WEATHER.replace(ADDED_SPELLING, ADDED_WORD)
 MIXED = "افتح AgentRove، وشوف"
@@ -51,6 +56,8 @@ MODEL = MODELS / "ar.tzf"
 MODEL_SHA256 = "9d7104277ee5cb5e6e2b66ad135ea1eea841ea43b1eb4108227e1ad47bcfaf41"
 PARTIAL_MODEL = MODELS / "ar.tzf.gz.part"
 MODEL_DOWNLOAD_SIZE = 31_288_180 + 1_936_861
+# How often a stalled download is retried with the app's own button.
+RETRIES = 10
 CLIPBOARD_TEXT = "نص المستخدم user text"
 CLIPBOARD_HTML = (
     b"Version:0.9\r\nStartHTML:00000071\r\nEndHTML:00000126\r\nStartFragment:00000071\r\nEndFragment:00000126\r\n"
@@ -68,9 +75,15 @@ TABS, NOTICE, OPEN_PAGE = 1000, 1001, 1002
 KEY_LIST, MICROPHONE_LIST, START_AT_LOGIN = 1101, 1102, 1103
 WORD_LIST, NEW_WORD, WORD_FIELD, SAVE_WORD, SPELLING_FIELD = 1201, 1202, 1203, 1207, 1210
 SEARCH_FIELD, HISTORY_COUNT, CLEAR_HISTORY, HISTORY_LIST, FULL_TEXT, COPY_TEXT = range(1301, 1307)
-MODEL_NAME, MODEL_STATE, MODEL_ACTION, DELETE_MODEL = 1411, 1413, 1416, 1417
+MODEL_NAME, MODEL_STATE, MODEL_DETAIL, MODEL_ACTION, DELETE_MODEL = 1411, 1413, 1414, 1416, 1417
+OUTPUT_LIST = 1104
+TRANSCRIPT = 1308
+TERMS_TITLE = "Gemma Terms of Use"
 MICROPHONE_ACCESS, MICROPHONE_CONNECTION, OPEN_WINDOWS_SETTINGS = 1501, 1502, 1503
 MODEL_MISSING = "Speech model needed"
+ARABIC_ONLY = "Egyptian Arabic (no translation)"
+LANGUAGES = ["English", "French", "German", "Spanish", "Italian", "Portuguese", "Japanese"]
+SET_UP_TRANSLATION = "Set Up Translation…"
 OK_BUTTON = 1
 # The switches on the microphone page of the Windows settings, by their names and automation IDs.
 MICROPHONE_SWITCHES = {
@@ -93,6 +106,9 @@ INTERRUPTING_PROGRAMS = ["WWAHost.exe", "UserOOBEBroker.exe", "CloudExperienceHo
 # The classic Notepad's text field and the one of the Store's.
 EDITOR_CLASSES = ["Edit", "RichEditD2DPT"]
 MISSING_MICROPHONE = "{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"
+MOUSEEVENTF_WHEEL = 0x0800
+WHEEL_DELTA = 120
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 WM_CLOSE = 0x0010
 WM_GETTEXT = 0x000D
 BM_GETCHECK = 0x00F0
@@ -142,6 +158,40 @@ class INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("union", INPUTUNION)]
 
 
+class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("PageFaultCount", wintypes.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
+@dataclass(frozen=True)
+class Model:
+    row: int
+    id: str
+    file: str
+
+
+# In the order of the Models page.
+TINYASR = Model(1420, "TelegramMessenger/TinyASR", "ar.tzf")
+NANO = Model(1421, "handy-computer/cohere-transcribe-2.0-nano-gguf", "cohere-transcribe-2.0-nano-Q8_0.gguf")
+TRANSCRIBE_2 = Model(1422, "handy-computer/cohere-transcribe-2.0-gguf", "cohere-transcribe-2.0-Q8_0.gguf")
+TRANSCRIBE_ARABIC = Model(1423, "handy-computer/cohere-transcribe-arabic-07-2026-gguf",
+                          "cohere-transcribe-arabic-07-2026-Q8_0.gguf")
+NO_TRANSLATOR = Model(1424, "", "")
+NILE_12B = Model(1425, "mradermacher/Nile-Chat-12B-GGUF", "Nile-Chat-12B.Q4_K_M.gguf")
+NILE_4B_8_BIT = Model(1426, "mradermacher/Nile-Chat-4B-GGUF:Q8_0", "Nile-Chat-4B.Q8_0.gguf")
+NILE_4B_4_BIT = Model(1427, "mradermacher/Nile-Chat-4B-GGUF:Q4_K_M", "Nile-Chat-4B.Q4_K_M.gguf")
+
+
 user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 user32.EnumWindows.argtypes = [ENUMPROC, wintypes.LPARAM]
 user32.EnumChildWindows.argtypes = [wintypes.HWND, ENUMPROC, wintypes.LPARAM]
@@ -173,6 +223,13 @@ kernel32.GlobalLock.restype = wintypes.LPVOID
 kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
 kernel32.GlobalSize.argtypes = [wintypes.HGLOBAL]
 kernel32.GlobalSize.restype = ctypes.c_size_t
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.K32GetProcessMemoryInfo.argtypes = [
+    wintypes.HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), wintypes.DWORD]
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetParent.argtypes = [wintypes.HWND]
+user32.GetParent.restype = wintypes.HWND
 
 
 class Failure(Exception):
@@ -227,8 +284,7 @@ def type_text(text):
 
 def click(window, x=None, y=None):
     """Clicks at an offset from the window's corner, or in its middle."""
-    area = wintypes.RECT()
-    check(user32.GetWindowRect(window, ctypes.byref(area)))
+    area = rectangle(window)
     click_point(area.left + x if x else (area.left + area.right) // 2,
                 area.top + y if y else (area.top + area.bottom) // 2)
 
@@ -239,6 +295,12 @@ def click_point(x, y):
     user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
     user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
     time.sleep(0.3)
+
+
+def rectangle(window):
+    area = wintypes.RECT()
+    check(user32.GetWindowRect(window, ctypes.byref(area)))
+    return area
 
 
 def control_text(control):
@@ -380,6 +442,17 @@ def focus(window, name):
     wait_for(focused, 10, f"{name} did not come to the foreground")
 
 
+def peak_memory():
+    """The most memory of its own and the most physical memory the app has used, in GB."""
+    process = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(find_window(MAIN_CLASS), ctypes.byref(process))
+    handle = check(kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, process))
+    counters = PROCESS_MEMORY_COUNTERS()
+    check(kernel32.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), ctypes.sizeof(counters)))
+    kernel32.CloseHandle(handle)
+    return f"{counters.PeakPagefileUsage / 2**30:.2f} GB private, {counters.PeakWorkingSetSize / 2**30:.2f} GB in RAM"
+
+
 def visible_windows():
     return [(class_of(w), text_of(w)) for w in windows_of() if user32.IsWindowVisible(w) and text_of(w)]
 
@@ -393,8 +466,13 @@ def start_at_login_command():
 
 
 def fingerprints(folder):
-    return {file.relative_to(folder).as_posix(): (hashlib.sha256(file.read_bytes()).hexdigest(), file.stat().st_mtime_ns)
+    return {file.relative_to(folder).as_posix(): (sha256_of(file), file.stat().st_mtime_ns)
             for file in sorted(folder.rglob("*")) if file.is_file()}
+
+
+def sha256_of(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 class Desktop:
@@ -412,7 +490,7 @@ class Desktop:
 
     def install(self, log):
         command = [self.installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={self.output / log}"]
-        code = subprocess.run(command, timeout=120).returncode
+        code = subprocess.run(command, timeout=180).returncode
         require(code == 0, f"the installer exited with {code}")
 
     def launch(self, seconds, *arguments):
@@ -445,14 +523,22 @@ class Desktop:
     def notepad_text(self):
         return control_text(self.editor)
 
-    def dictate_into_notepad(self, clip, expected, during=lambda: None):
-        """Dictates the clip and returns what Notepad received and how long after key-up."""
+    def dictate_into_notepad(self, clip, *expected, during=lambda: None, after=lambda: None):
+        """Dictates the clip and returns what Notepad received, with all of `expected`, and how long after key-up."""
         focus(self.notepad, "Notepad")
         before = self.notepad_text()
         self.hold_and_play(clip, during)
         released = time.monotonic()
-        wait_for(lambda: expected in self.notepad_text()[len(before):], 20,
-                 f"Notepad did not receive {expected!r}")
+        after()
+
+        def received():
+            text = self.notepad_text()[len(before):].lower()
+            return all(part.lower() in text for part in expected)
+
+        try:
+            wait_for(received, 90, f"Notepad did not receive {expected}")
+        finally:
+            print(f"received {self.notepad_text()[len(before):]!r}", flush=True)
         seconds = time.monotonic() - released
         time.sleep(1)
         return self.notepad_text()[len(before):], seconds
@@ -483,6 +569,60 @@ class Desktop:
         window = find_dialog(SETTINGS_TITLE)
         require(window, "the Settings window is not open")
         return next(w for w in windows_of(window) if user32.GetDlgCtrlID(w) == number)
+
+    def model_text(self, model, number):
+        return control_text(self.model_control(model, number))
+
+    def model_control(self, model, number):
+        """A control of a model's row."""
+        return next(w for w in windows_of(self.control(model.row)) if user32.GetDlgCtrlID(w) == number)
+
+    def click_model(self, model, number):
+        """Clicks a control of a model's row, after scrolling the page with the wheel until it shows."""
+        focus(find_dialog(SETTINGS_TITLE), "Settings")
+        window = self.model_control(model, number)
+        page = rectangle(user32.GetParent(self.control(model.row)))
+        user32.SetCursorPos((page.left + page.right) // 2, (page.top + page.bottom) // 2)
+        for _ in range(40):
+            area = rectangle(window)
+            if page.top <= area.top and area.bottom <= page.bottom:
+                break
+            user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, WHEEL_DELTA if area.top < page.top else -WHEEL_DELTA, 0)
+            time.sleep(0.1)
+        else:
+            raise Failure(f"control {number} of {model.id} can't be scrolled into view")
+        click(window)
+
+    def finish_download(self, model, minutes):
+        """Waits until the started download is complete, using Retry when it fails."""
+        started = time.monotonic()
+        failures = []
+        while not (MODELS / model.file).exists():
+            require(time.monotonic() < started + minutes * 60, f"{model.id} was not downloaded within {minutes} min")
+            detail = self.model_text(model, MODEL_DETAIL)
+            if detail.startswith("Download failed"):
+                failures.append(detail)
+                require(len(failures) <= RETRIES, f"the download failed again and again: {failures}")
+                self.click_model(model, MODEL_ACTION)
+            time.sleep(0.5)
+        wait_for(lambda: self.model_text(model, MODEL_STATE) in ("Downloaded", "In use", "Loading…"), 10,
+                 f"the row of {model.id} does not say that it is downloaded")
+        size = (MODELS / model.file).stat().st_size
+        passed(f"download of {model.id}",
+               f"{size} bytes in {time.monotonic() - started:.0f} s, Retry was needed for {failures}")
+
+    def select_model(self, model):
+        """Selects a downloaded model, or no translator, and returns how long loading took."""
+        started = time.monotonic()
+        self.click_model(model, MODEL_NAME)
+        wait_for(lambda: self.model_text(model, MODEL_STATE) == "In use" and status() == "Ready", 180,
+                 f"{model.id or 'Arabic only'} was not put in use")
+        return time.monotonic() - started
+
+    def delete_model(self, model):
+        self.click_model(model, DELETE_MODEL)
+        wait_for(lambda: not (MODELS / model.file).exists(), 30, f"{model.file} was not deleted")
+        require(self.model_text(model, MODEL_ACTION) == "&Download", f"{model.id} can't be downloaded again")
 
     def click(self, number, x=None, y=None):
         """Clicks a Settings control, after taking the focus back from any window that came in front."""
@@ -570,8 +710,8 @@ class Desktop:
         self.interrupt()
         self.correct()
         self.check_menu("Right Ctrl")
+        self.check_output_menu()
         self.copy_recent()
-        self.delete_model()
         self.block_microphone()
         self.add_word()
         self.search_history()
@@ -580,6 +720,9 @@ class Desktop:
         self.choose_microphone()
         self.miss_microphone()
         self.start_at_login()
+        self.use_nano()
+        if "--translate" in sys.argv:
+            self.translate()
         self.update()
         self.uninstall()
 
@@ -587,15 +730,35 @@ class Desktop:
         self.app = subprocess.Popen([EXE])
         self.wait_for_page(MODELS_PAGE)
         time.sleep(2)
-        action = control_text(self.control(MODEL_ACTION))
+        action = self.model_text(TINYASR, MODEL_ACTION)
         require((status(), action) == (MODEL_MISSING, "&Download"), f"status {status()!r}, button {action!r}")
         require(not MODELS.exists(), "the app downloaded something without being asked to")
         self.screenshot("settings-models-missing")
         passed("first launch", f"Settings opened on Models, status {status()!r}, and nothing was downloaded")
 
+        self.open_settings(GENERAL)
+        notice = control_text(self.control(NOTICE))
+        self.screenshot("settings-general-notice")
+        self.click(OPEN_PAGE)
+        self.wait_for_page(MODELS_PAGE)
+        self.close_settings()
+        passed("notice on the other tabs", f"General said {notice!r}, and its button opened Models")
+
+        send_key(self.key, True)
+        try:
+            wait_for(lambda: indicator() == "No speech model — see Settings", 5, "the indicator did not say so")
+        finally:
+            send_key(self.key, False)
+        menu = self.open_menu()
+        titles = menu_titles(menu)
+        require(titles[0] == MODEL_MISSING, f"the menu shows {titles}")
+        click_menu_item(menu, 0)
+        self.wait_for_page(MODELS_PAGE)
+        passed("missing model", f"the indicator and the menu said so, and a click on {titles[0]!r} opened Models")
+
     def resume_download(self):
         """Kills the app in the middle of the download, and downloads again."""
-        clicking = threading.Thread(target=self.click, args=[MODEL_ACTION])
+        clicking = threading.Thread(target=self.click_model, args=[TINYASR, MODEL_ACTION])
         clicking.start()
         deadline = time.monotonic() + 60
         while size_of(PARTIAL_MODEL) < 10_000_000 and not MODEL.exists():
@@ -609,7 +772,7 @@ class Desktop:
         subprocess.Popen([EXE])
         self.wait_for_page(MODELS_PAGE)
         require(status() == MODEL_MISSING and size_of(PARTIAL_MODEL) == kept, "the relaunch changed the partial file")
-        clicking = threading.Thread(target=self.click, args=[MODEL_ACTION])
+        clicking = threading.Thread(target=self.click_model, args=[TINYASR, MODEL_ACTION])
         clicking.start()
         statuses = self.wait_until_ready(120)
         clicking.join()
@@ -617,7 +780,7 @@ class Desktop:
         first = next((percent for percent in percents if percent), None)
         kept_percent = kept * 100 // MODEL_DOWNLOAD_SIZE
         require(first is None or first >= kept_percent, f"the download started at {first}%, not at {kept_percent}%")
-        sha256 = hashlib.sha256(MODEL.read_bytes()).hexdigest()
+        sha256 = sha256_of(MODEL)
         require(sha256 == MODEL_SHA256, f"the model's SHA-256 is {sha256}")
         require(not list(MODELS.glob("*.part")), "a partial file remains")
         passed("resumed download", f"killed with {kept} bytes ({kept_percent}%) kept, the next launch kept them and "
@@ -626,7 +789,7 @@ class Desktop:
     def screenshot_settings(self):
         self.screenshot("settings-general")
         self.open_settings(MODELS_PAGE)
-        state = control_text(self.control(MODEL_STATE))
+        state = self.model_text(TINYASR, MODEL_STATE)
         require(state == "In use", f"the model's state is {state!r}")
         self.screenshot("settings-models")
         self.open_settings(DICTIONARY_PAGE)
@@ -655,7 +818,7 @@ class Desktop:
         original = {text_format: (CLIPBOARD_TEXT + "\0").encode("utf-16-le"), html_format: CLIPBOARD_HTML}
         set_clipboard(original)
         self.open_notepad()
-        received, seconds = self.dictate_into_notepad("weather", WEATHER, self.screenshot_listening)
+        received, seconds = self.dictate_into_notepad("weather", WEATHER, during=self.screenshot_listening)
         passed("dictation", f"Notepad ({class_of(self.editor)}) received {received!r} {seconds:.2f} s after key-up")
         entries = history()
         require(len(entries) == len(SEEDED_HISTORY) + 1 and entries[-1]["output"] == received,
@@ -693,10 +856,10 @@ class Desktop:
         time.sleep(0.5)
         return user32.SendMessageW(window, MN_GETHMENU, 0, None)
 
-    def open_recent(self):
-        """Opens the tray menu and its Recent submenu, and returns the latter."""
+    def open_submenu(self, title):
+        """Opens the tray menu and the submenu whose title starts with `title`, and returns the latter."""
         menu = self.open_menu()
-        position = menu_titles(menu).index("Recent")
+        position = next(i for i, item in enumerate(menu_titles(menu)) if item.startswith(title))
         click_menu_item(menu, position)
         time.sleep(0.7)
         return user32.GetSubMenu(menu, position)
@@ -706,14 +869,32 @@ class Desktop:
         self.screenshot(f"tray-menu-{key.lower().replace(' ', '-')}")
         tap(VK_ESCAPE)
         wait_for(lambda: not find_window(MENU_CLASS, visible=True), 5, "Escape did not close the tray menu")
-        require(items == ["Ready", f"Hold {key} and speak", "", "Recent", "", "Settings…", "Quit"],
-                f"the menu shows {items}")
+        expected = ["Ready", f"Hold {key} and speak", "", "Output: Egyptian Arabic", "Recent", "", "Settings…", "Quit"]
+        require(items == expected, f"the menu shows {items}")
         passed("tray menu", f"{items}")
+
+    def check_output_menu(self):
+        """Without a translator only Egyptian Arabic can be chosen, and the last item leads to the models."""
+        menu = self.open_submenu("Output")
+        titles = menu_titles(menu)
+        self.screenshot("tray-menu-output-without-translator")
+        require(titles == [ARABIC_ONLY, "", *LANGUAGES, "", SET_UP_TRANSLATION], f"Output shows {titles}")
+        click_menu_item(menu, len(titles) - 1)
+        self.wait_for_page(MODELS_PAGE)
+        self.close_settings()
+        passed("Output menu without a translator", f"{titles}; the last one opened Models")
+
+    def choose_output(self, title):
+        menu = self.open_submenu("Output")
+        titles = menu_titles(menu)
+        self.screenshot(f"tray-menu-output-{title.split()[0].lower()}")
+        require(titles == [ARABIC_ONLY, "", *LANGUAGES], f"Output shows {titles}")
+        click_menu_item(menu, titles.index(title))
 
     def copy_recent(self):
         newest = [entry["output"] for entry in reversed(history())][:5]
         set_clipboard({CF_UNICODETEXT: "\0".encode("utf-16-le")})
-        recent = self.open_recent()
+        recent = self.open_submenu("Recent")
         titles = menu_titles(recent)
         self.screenshot("tray-menu-recent")
         require(titles[0] == "Click to copy" and titles[-2:] == ["", "Show History…"], f"Recent shows {titles}")
@@ -725,44 +906,11 @@ class Desktop:
         require(indicator() == "Copied", f"the indicator says {indicator()!r}")
         passed("Recent", f"lists {len(newest)} results, and a click copied {copied_text()!r}")
 
-        recent = self.open_recent()
+        recent = self.open_submenu("Recent")
         click_menu_item(recent, len(titles) - 1)
         self.wait_for_page(HISTORY_PAGE)
         self.close_settings()
         passed("Show History…", "opened Settings on History")
-
-    def delete_model(self):
-        self.open_settings(MODELS_PAGE)
-        self.click(DELETE_MODEL)
-        wait_for(lambda: status() == MODEL_MISSING, 10, "the app did not say that the model is missing")
-        left = [file.name for file in MODELS.iterdir()]
-        require(not left, f"Models still holds {left}")
-        self.screenshot("settings-models-deleted")
-        self.open_settings(GENERAL)
-        notice = control_text(self.control(NOTICE))
-        self.screenshot("settings-general-notice")
-        self.click(OPEN_PAGE)
-        self.wait_for_page(MODELS_PAGE)
-        self.close_settings()
-        passed("notice on the other tabs", f"General said {notice!r}, and its button opened Models")
-
-        send_key(self.key, True)
-        try:
-            wait_for(lambda: indicator() == "No speech model — see Settings", 5, "the indicator did not say so")
-        finally:
-            send_key(self.key, False)
-        menu = self.open_menu()
-        titles = menu_titles(menu)
-        require(titles[0] == MODEL_MISSING, f"the menu shows {titles}")
-        click_menu_item(menu, 0)
-        self.wait_for_page(MODELS_PAGE)
-        passed("Delete model", f"no file is left, the menu says {titles[0]!r}, and a click on it opened Models")
-
-        self.click(MODEL_ACTION)
-        statuses = self.wait_until_ready(120)
-        require(MODEL.exists(), "the model was not downloaded")
-        self.close_settings()
-        passed("Download again", f"ready after {statuses}")
 
     def block_microphone(self):
         """Turns off each microphone switch in the Windows settings, dictates, and turns it on again."""
@@ -898,6 +1046,115 @@ class Desktop:
         self.close_settings()
         passed("start at login", f"ticking wrote {expected}, unticking removed it, ticking wrote it again")
 
+    def use_nano(self):
+        """Downloads Cohere Transcribe 2 Nano, puts it in the place of TinyASR and deletes that."""
+        self.open_settings(MODELS_PAGE)
+        self.click_model(NANO, MODEL_ACTION)
+        wait_for(lambda: " of " in self.model_text(NANO, MODEL_STATE), 30, "the row shows no progress")
+        self.screenshot("settings-models-downloading")
+        self.finish_download(NANO, 25)
+        require(self.model_text(TINYASR, MODEL_STATE) == "In use", "a finished download changed the model in use")
+        seconds = self.select_model(NANO)
+        require(not user32.IsWindowVisible(self.model_control(NANO, DELETE_MODEL)),
+                "the speech model in use can be deleted")
+        self.delete_model(TINYASR)
+        left = [file.name for file in MODELS.iterdir()]
+        require(left == [NANO.file], f"Models holds {left}")
+        self.screenshot("settings-models-nano")
+        self.close_settings()
+        passed("Nano selected", f"ready after {seconds:.1f} s, and the TinyASR files are gone")
+        self.time_dictations(NANO, "weather", WEATHER_CORRECTED)
+
+    def time_dictations(self, speech, clip, *expected, translator=None):
+        """Dictates the clip three times, checks the last History line, and logs what came when."""
+        results = [self.dictate_into_notepad(clip, *expected) for _ in range(3)]
+        entry = history()[-1]
+        models = entry["speech"], entry["translator"]
+        require(models == (speech.id, translator.id if translator else None), f"History names the models {models}")
+        times = ", ".join(f"{seconds:.2f}" for _, seconds in results)
+        passed(f"TIME {speech.id}" + (f" + {translator.id}" if translator else ""),
+               f"{times} s from key-up to text: {[text for text, _ in results]}")
+
+    def translate(self):
+        """Downloads the smallest translation model, translates into English, and goes back to Arabic."""
+        self.open_settings(MODELS_PAGE)
+        self.click_model(NILE_4B_4_BIT, MODEL_ACTION)
+        terms = wait_for(lambda: find_dialog(TERMS_TITLE), 10, "the Gemma terms were not shown")
+        time.sleep(1)
+        self.screenshot("gemma-terms")
+        self.click_dialog(terms, "Cancel")
+        time.sleep(1)
+        require(self.model_text(NILE_4B_4_BIT, MODEL_ACTION) == "&Download", "Cancel did not stop the download")
+        self.accept_terms(NILE_4B_4_BIT)
+        received, _ = self.dictate_into_notepad("weather", WEATHER_CORRECTED)
+        passed("dictation during a download", f"{received!r}")
+        self.open_settings(MODELS_PAGE)
+        self.finish_download(NILE_4B_4_BIT, 40)
+        seconds = self.select_model(NILE_4B_4_BIT)
+        self.screenshot("settings-models-translator")
+        passed("translator selected", f"ready after {seconds:.1f} s")
+        self.close_settings()
+
+        self.choose_output("English")
+        self.dictate_into_notepad("school", *SCHOOL_ENGLISH, after=self.screenshot_preparing)
+        entry = history()[-1]
+        require(set(entry) == {"id", "date", "output", "transcript", "language", "speech", "translator"}
+                and SCHOOL_CORRECTED in entry["transcript"] and entry["language"] == "English", f"History holds {entry}")
+        passed("translation in History", json.dumps(entry, ensure_ascii=False))
+        self.time_dictations(NANO, "school", *SCHOOL_ENGLISH, translator=NILE_4B_4_BIT)
+
+        self.open_settings(HISTORY_PAGE)
+        self.select_row(HISTORY_LIST, 1)
+        shown = control_text(self.control(FULL_TEXT)), control_text(self.control(TRANSCRIPT))
+        entry = history()[-1]
+        require(shown == (entry["output"], entry["transcript"]), f"History shows {shown}")
+        self.screenshot("settings-history-translation")
+        self.open_settings(GENERAL)
+        require(control_text(self.control(OUTPUT_LIST)) == "English", "General does not show English")
+        self.screenshot("settings-general-translator")
+        self.close_settings()
+        passed("translation in Settings", f"History shows {shown}, General shows English")
+
+        self.choose_output(ARABIC_ONLY)
+        received, _ = self.dictate_into_notepad("school", SCHOOL_CORRECTED)
+        require(history()[-1]["translator"] is None, f"History holds {history()[-1]}")
+        passed("Egyptian Arabic again", f"{received!r}")
+
+        self.choose_output("French")
+        self.open_settings(MODELS_PAGE)
+        self.select_model(NO_TRANSLATOR)
+        self.close_settings()
+        received, _ = self.dictate_into_notepad("school", SCHOOL_CORRECTED)
+        passed("Arabic only", f"with French chosen, no translator typed {received!r}")
+        self.open_settings(MODELS_PAGE)
+        self.select_model(NILE_4B_4_BIT)
+        self.open_settings(GENERAL)
+        shown = control_text(self.control(OUTPUT_LIST))
+        require(shown == "French", f"General shows {shown!r}, not the stored French")
+        self.choose(OUTPUT_LIST, "English")
+        self.close_settings()
+        passed("stored language", "back with the translator, French was chosen again, and General changed it to English")
+
+    def accept_terms(self, model):
+        """Clicks Download and agrees to the Gemma terms."""
+        self.click_model(model, MODEL_ACTION)
+        terms = wait_for(lambda: find_dialog(TERMS_TITLE), 10, "the Gemma terms were not shown")
+        time.sleep(0.5)
+        self.click_dialog(terms, "Agree")
+        wait_for(lambda: " of " in self.model_text(model, MODEL_STATE), 30, "agreeing did not start the download")
+        require(json.loads(SETTINGS.read_text("utf-8"))["acceptedGemmaTerms"], "the agreement was not stored")
+        passed("Gemma terms", "the download started only after agreeing")
+
+    @staticmethod
+    def click_dialog(dialog, title):
+        """Clicks the dialog's button whose title starts with `title`."""
+        click(next(w for w in windows_of(dialog)
+                   if class_of(w) == "Button" and control_text(w).replace("&", "").startswith(title)))
+
+    def screenshot_preparing(self):
+        wait_for(lambda: indicator() == "Preparing English text…", 5, "the indicator did not say Preparing")
+        self.screenshot("indicator-preparing")
+
     def update(self):
         require(history(), "History is empty before the update")
         before = fingerprints(DATA)
@@ -910,6 +1167,10 @@ class Desktop:
         require(not any(s.startswith("Downloading") for s in statuses), "the updated app downloaded the model again")
         require(fingerprints(DATA) == before, "the relaunch changed the app's data")
         passed("relaunch", f"ready after {statuses}")
+        in_use = json.loads(SETTINGS.read_text("utf-8"))
+        expected = SCHOOL_ENGLISH if in_use["translator"] else [SCHOOL_CORRECTED]
+        received, seconds = self.dictate_into_notepad("school", *expected)
+        passed(f"MEMORY {in_use['speech']} + {in_use['translator']}", f"{peak_memory()}; {received!r} in {seconds:.2f} s")
 
     def uninstall(self):
         require(running() and history(), "the app is not running or History is empty before the uninstall")
@@ -923,13 +1184,13 @@ class Desktop:
         passed("uninstall while running", f"program, shortcut, Models and start at login are gone; {left} remain")
 
 
-def main():
+def main(kind):
     sys.stdout.reconfigure(encoding="utf-8")
-    installer, clips, output = map(lambda argument: Path(argument).resolve(), sys.argv[1:])
+    installer, clips, output = map(lambda argument: Path(argument).resolve(), sys.argv[1:4])
     if DATA.exists():
         sys.exit(f"{DATA} already exists: the script would overwrite its settings and history")
     output.mkdir(parents=True, exist_ok=True)
-    desktop = Desktop(installer, clips, output)
+    desktop = kind(installer, clips, output)
     try:
         desktop.run()
     except Exception as error:
@@ -940,4 +1201,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(Desktop)

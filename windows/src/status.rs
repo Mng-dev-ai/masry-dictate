@@ -10,10 +10,13 @@ pub enum Status {
     MicrophoneBlocked,
     NoMicrophone,
     ModelMissing,
-    Downloading { percent: u8 },
+    Downloading {
+        percent: u8,
+    },
     Loading,
     Listening,
-    Transcribing,
+    /// What is being prepared.
+    Working(String),
     Ready,
 }
 
@@ -21,28 +24,27 @@ impl Status {
     /// The first that applies: a failed load, the microphone, the other model states, then the dictation.
     pub fn new(flow: &Flow, microphone: MicrophoneAccess) -> Self {
         match flow.model {
-            ModelStatus::LoadFailed(_) => Self::LoadFailed,
+            ModelStatus::Failed => Self::LoadFailed,
             _ if !microphone.is_allowed => Self::MicrophoneBlocked,
             _ if !microphone.is_connected => Self::NoMicrophone,
-            ModelStatus::Missing { .. } => Self::ModelMissing,
+            ModelStatus::Missing => Self::ModelMissing,
             ModelStatus::Downloading { percent } => Self::Downloading { percent },
             ModelStatus::Loading => Self::Loading,
             ModelStatus::Ready if flow.is_recording() => Self::Listening,
-            ModelStatus::Ready if flow.has_pending_work() => Self::Transcribing,
-            ModelStatus::Ready => Self::Ready,
+            ModelStatus::Ready => flow.working_text().map_or(Self::Ready, Self::Working),
         }
     }
 
     pub fn text(&self) -> String {
         match self {
             Self::Downloading { percent } => return format!("Downloading speech model… {percent}%"),
+            Self::Working(text) => return text.clone(),
             Self::LoadFailed => "Models failed to load",
             Self::MicrophoneBlocked => "Microphone access needed",
             Self::NoMicrophone => "No microphone found",
             Self::ModelMissing => "Speech model needed",
             Self::Loading => "Loading models…",
             Self::Listening => "Listening…",
-            Self::Transcribing => "Transcribing…",
             Self::Ready => "Ready",
         }
         .to_string()
@@ -53,7 +55,7 @@ impl Status {
         match self {
             Self::LoadFailed | Self::ModelMissing | Self::Downloading { .. } => Some(Page::Models),
             Self::MicrophoneBlocked | Self::NoMicrophone => Some(Page::Permissions),
-            Self::Loading | Self::Listening | Self::Transcribing | Self::Ready => None,
+            Self::Loading | Self::Listening | Self::Working(_) | Self::Ready => None,
         }
     }
 }

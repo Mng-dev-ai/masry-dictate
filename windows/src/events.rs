@@ -1,12 +1,12 @@
-use masry_dictate::flow::Notice;
-use masry_dictate::model::ModelStatus;
+use masry_dictate::flow::{Dictation, Notice};
+use masry_dictate::model::Model;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 /// Carries a boxed `Event` in its WPARAM.
 pub const WM_EVENT: u32 = WM_APP;
 
-/// What the hook, engine and recorder threads tell the main thread.
+/// What the hook, download, engine and recorder threads tell the main thread.
 pub enum Event {
     Press,
     Interrupt,
@@ -14,10 +14,20 @@ pub enum Event {
     Release {
         destination: isize,
     },
-    Model(ModelStatus),
-    Transcribed {
+    Downloading {
+        percent: u8,
+    },
+    /// The download ended.
+    Downloaded {
+        result: Result<(), String>,
+    },
+    Loaded {
+        model: &'static Model,
+        result: Result<(), String>,
+    },
+    Dictated {
         id: u64,
-        transcript: Result<String, String>,
+        result: Result<Dictation, String>,
     },
     /// The recording's first audio arrived.
     Listening {

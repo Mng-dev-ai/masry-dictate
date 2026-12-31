@@ -18,61 +18,231 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_THREADS: usize = 4;
 
+const MB: u64 = 1 << 20;
+
 const RECOGNIZER: ModelFile = ModelFile {
     name: "ar.tzf",
+    url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/ar.tzf.gz",
     size: 31_288_180,
     sha256: "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3",
+    is_gzipped: true,
 };
 const VOICE_ACTIVITY: ModelFile = ModelFile {
     name: "silero_vad.onnx",
+    url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
     size: 1_936_861,
     sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
-};
-const TINYASR_ARABIC: SpeechModel = SpeechModel {
-    name: "TinyASR Arabic",
-    summary: "Smallest · Arabic only · runs on the CPU",
-    repo: "TelegramMessenger/TinyASR",
-    revision: "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
-    files: &[RECOGNIZER, VOICE_ACTIVITY],
+    is_gzipped: true,
 };
 
-/// The speech models the app offers; the first is the default.
-pub const CATALOG: [SpeechModel; 1] = [TINYASR_ARABIC];
-
-/// Where the speech model stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ModelStatus {
-    /// Not downloaded; `error` is why the last download or deletion failed.
-    Missing {
-        error: Option<String>,
+/// The speech models the app offers.
+pub static SPEECH_MODELS: [Model; 4] = [
+    Model {
+        id: "TelegramMessenger/TinyASR",
+        name: "TinyASR Arabic",
+        short_name: "TinyASR",
+        summary: "Smallest · Arabic only · runs on the CPU",
+        memory: 150 * MB,
+        runtime: Runtime::TinyAsr,
+        files: &[RECOGNIZER, VOICE_ACTIVITY],
     },
+    Model {
+        id: "handy-computer/cohere-transcribe-2.0-nano-gguf",
+        name: "Cohere Transcribe 2 Nano",
+        short_name: "Nano",
+        summary: "Smallest Cohere model · weaker on mixed Arabic and English",
+        memory: 700 * MB,
+        runtime: Runtime::Cohere,
+        files: &[ModelFile {
+            name: "cohere-transcribe-2.0-nano-Q8_0.gguf",
+            url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf",
+            size: 527_797_280,
+            sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+            is_gzipped: false,
+        }],
+    },
+    Model {
+        id: "handy-computer/cohere-transcribe-2.0-gguf",
+        name: "Cohere Transcribe 2",
+        short_name: "Transcribe 2",
+        summary: "Newer 14-language model · best with mixed Arabic and English",
+        memory: 2_500 * MB,
+        runtime: Runtime::Cohere,
+        files: &[ModelFile {
+            name: "cohere-transcribe-2.0-Q8_0.gguf",
+            url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf",
+            size: 2_352_361_856,
+            sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+            is_gzipped: false,
+        }],
+    },
+    Model {
+        id: "handy-computer/cohere-transcribe-arabic-07-2026-gguf",
+        name: "Cohere Transcribe Arabic",
+        short_name: "Transcribe Arabic",
+        summary: "Arabic-only model",
+        memory: 2_500 * MB,
+        runtime: Runtime::Cohere,
+        files: &[ModelFile {
+            name: "cohere-transcribe-arabic-07-2026-Q8_0.gguf",
+            url: "https://huggingface.co/handy-computer/cohere-transcribe-arabic-07-2026-gguf/resolve/11a54d6895f94cce78d0ece142b8e552e7822539/cohere-transcribe-arabic-07-2026-Q8_0.gguf",
+            size: 2_410_655_136,
+            sha256: "910de5c9c57f9fd8a280e1701f9cd96f63768878c1ca9e4ecf23638a5e0fef16",
+            is_gzipped: false,
+        }],
+    },
+];
+
+/// The translation models the app offers, best first.
+pub static TRANSLATORS: [Model; 3] = [
+    Model {
+        id: "mradermacher/Nile-Chat-12B-GGUF",
+        name: "Nile-Chat 12B",
+        short_name: "Nile-Chat 12B",
+        summary: "Best quality",
+        memory: 8_000 * MB,
+        runtime: Runtime::NileChat,
+        files: &[ModelFile {
+            name: "Nile-Chat-12B.Q4_K_M.gguf",
+            url: "https://huggingface.co/mradermacher/Nile-Chat-12B-GGUF/resolve/dbcc74740d0ba27f7a739989df4ca7cbe89a33e2/Nile-Chat-12B.Q4_K_M.gguf",
+            size: 7_300_779_072,
+            sha256: "7549f79ffb42700740b0d39b1b4237d1663ca96e78872f3e56be701f328b3b89",
+            is_gzipped: false,
+        }],
+    },
+    Model {
+        id: "mradermacher/Nile-Chat-4B-GGUF:Q8_0",
+        name: "Nile-Chat 4B (8-bit)",
+        short_name: "Nile-Chat 4B 8-bit",
+        summary: "Good quality, sometimes drops part of a sentence",
+        memory: 4_400 * MB,
+        runtime: Runtime::NileChat,
+        files: &[ModelFile {
+            name: "Nile-Chat-4B.Q8_0.gguf",
+            url: "https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q8_0.gguf",
+            size: 4_130_402_912,
+            sha256: "4f9742a67c3443c2fedbccd4520dc63dd79fe5fa0e66b4c6ec17d930611111cf",
+            is_gzipped: false,
+        }],
+    },
+    Model {
+        id: "mradermacher/Nile-Chat-4B-GGUF:Q4_K_M",
+        name: "Nile-Chat 4B (4-bit)",
+        short_name: "Nile-Chat 4B 4-bit",
+        summary: "Good quality, sometimes drops part of a sentence",
+        memory: 3_600 * MB,
+        runtime: Runtime::NileChat,
+        files: &[ModelFile {
+            name: "Nile-Chat-4B.Q4_K_M.gguf",
+            url: "https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf",
+            size: 2_489_894_752,
+            sha256: "9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2",
+            is_gzipped: false,
+        }],
+    },
+];
+
+/// Where the models needed for dictation stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelStatus {
+    /// No speech model is downloaded.
+    Missing,
+    /// The first speech model is being downloaded.
     Downloading {
         percent: u8,
     },
     Loading,
-    LoadFailed(String),
+    /// The speech model didn't load.
+    Failed,
     Ready,
 }
 
-pub struct SpeechModel {
+/// How well a translation model suits a PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Recommended,
+    Suitable,
+    MaySlow,
+    NotSuitable,
+}
+
+/// Each translation model's fit on a PC with `memory` bytes beside a speech model that takes `speech_memory`: needing at
+/// most 60% together is suitable, the first such model recommended, and at most 75% may be slow.
+pub fn verdicts(memory: u64, speech_memory: u64) -> [Verdict; TRANSLATORS.len()] {
+    let mut has_recommended = false;
+    TRANSLATORS.each_ref().map(|model| {
+        let needed = 100 * (model.memory + speech_memory);
+        if needed > 75 * memory {
+            Verdict::NotSuitable
+        } else if needed > 60 * memory {
+            Verdict::MaySlow
+        } else if has_recommended {
+            Verdict::Suitable
+        } else {
+            has_recommended = true;
+            Verdict::Recommended
+        }
+    })
+}
+
+/// The library that runs a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runtime {
+    TinyAsr,
+    /// transcribe.cpp
+    Cohere,
+    /// llama.cpp
+    NileChat,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Model {
+    /// The Hugging Face repo, and which of its files if the app offers several. Settings and History name the model by
+    /// it.
+    pub id: &'static str,
     pub name: &'static str,
+    pub short_name: &'static str,
     pub summary: &'static str,
-    /// On Hugging Face; History names the model by it.
-    pub repo: &'static str,
-    revision: &'static str,
+    /// The memory it takes while running, measured on Windows.
+    pub memory: u64,
+    pub runtime: Runtime,
     files: &'static [ModelFile],
 }
 
-impl SpeechModel {
+impl Model {
+    pub fn all() -> impl Iterator<Item = &'static Self> {
+        SPEECH_MODELS.iter().chain(&TRANSLATORS)
+    }
+
+    pub fn is_translator(&self) -> bool {
+        self.runtime == Runtime::NileChat
+    }
+
+    /// Whether it needs a processor with AVX2.
+    pub fn needs_avx2(&self) -> bool {
+        self.runtime != Runtime::TinyAsr
+    }
+
     pub fn download_size(&self) -> u64 {
         self.files.iter().map(|file| file.size).sum()
+    }
+
+    /// How much of the download is still to come.
+    pub fn missing_size(&self, directory: &Path) -> u64 {
+        let missing = self.files.iter().filter(|file| !file.path(directory).exists());
+        missing.map(|file| file.size.saturating_sub(file.downloaded_size(directory))).sum()
     }
 
     pub fn is_downloaded(&self, directory: &Path) -> bool {
         self.files.iter().all(|file| file.path(directory).exists())
     }
 
-    /// Downloads and unpacks the missing files, continuing a partial one, and reports each new percentage. Setting
+    /// The model's file, for one that has a single file.
+    pub fn file(&self, directory: &Path) -> PathBuf {
+        self.files[0].path(directory)
+    }
+
+    /// Downloads and installs the missing files, continuing a partial one, and reports each new percentage. Setting
     /// `cancelled` ends it with an error.
     pub fn download(
         &self,
@@ -93,15 +263,12 @@ impl SpeechModel {
         let mut shown = 0;
         for file in self.files {
             if !file.path(directory).exists() {
-                let url =
-                    format!("https://huggingface.co/{}/resolve/{}/models/{}.gz", self.repo, self.revision, file.name);
-                file.download(&agent, &url, directory, |length| {
+                file.download(&agent, directory, cancelled, |length| {
                     let percent = ((done + length) * 100 / total).min(100) as u8;
                     if percent > shown {
                         shown = percent;
                         progress(percent);
                     }
-                    if cancelled.load(Ordering::Relaxed) { Err("cancelled".to_string()) } else { Ok(()) }
                 })?;
             }
             done += file.size;
@@ -112,7 +279,7 @@ impl SpeechModel {
     /// Deletes the model's files and what is left of its downloads.
     pub fn delete(&self, directory: &Path) -> io::Result<()> {
         for file in self.files {
-            for path in [file.path(directory), file.packed(directory)] {
+            for path in [file.path(directory), file.part(directory)] {
                 match fs::remove_file(path) {
                     Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                     _ => {}
@@ -123,11 +290,15 @@ impl SpeechModel {
     }
 }
 
-/// A model file by its unpacked name, with the size and SHA-256 of its gzipped download.
+/// A file of a model, with the size and SHA-256 of its download.
+#[derive(Debug, PartialEq, Eq)]
 struct ModelFile {
+    /// Its name once it is unpacked.
     name: &'static str,
+    url: &'static str,
     size: u64,
     sha256: &'static str,
+    is_gzipped: bool,
 }
 
 impl ModelFile {
@@ -136,26 +307,35 @@ impl ModelFile {
     }
 
     /// The download as far as it got.
-    fn packed(&self, directory: &Path) -> PathBuf {
-        directory.join(format!("{}.gz.part", self.name))
+    fn part(&self, directory: &Path) -> PathBuf {
+        directory.join(format!("{}.part", self.download_name()))
+    }
+
+    fn download_name(&self) -> String {
+        format!("{}{}", self.name, if self.is_gzipped { ".gz" } else { "" })
+    }
+
+    fn downloaded_size(&self, directory: &Path) -> u64 {
+        fs::metadata(self.part(directory)).map_or(0, |file| file.len())
     }
 
     /// Continues the partial download in `directory`, if any, and installs the file. `on_length` gets the length
-    /// reached and can end the download.
+    /// reached.
     fn download(
         &self,
         agent: &Agent,
-        url: &str,
         directory: &Path,
-        mut on_length: impl FnMut(u64) -> Result<(), String>,
+        cancelled: &AtomicBool,
+        mut on_length: impl FnMut(u64),
     ) -> Result<(), String> {
-        let partial = fs::metadata(self.packed(directory)).map_or(0, |file| file.len());
+        let partial = self.downloaded_size(directory);
         if partial == self.size {
-            return self.unpack(directory);
+            return self.install(directory, cancelled);
         }
-        let (download, start) = Self::request(agent, url, if partial < self.size { partial } else { 0 })?;
-        on_length(start)?;
-        self.install(download, start, directory, on_length)
+        let (download, start) = Self::request(agent, self.url, if partial < self.size { partial } else { 0 })?;
+        on_length(start);
+        self.save(download, start, directory, cancelled, on_length)?;
+        self.install(directory, cancelled)
     }
 
     /// Asks for the bytes from `start` on, or for all of them if the server doesn't answer with exactly those, and
@@ -183,55 +363,68 @@ impl ModelFile {
         Ok((response.into_body().into_reader(), 0))
     }
 
-    /// Writes `download` after the first `start` bytes of the partial file, which is kept if the download breaks off,
-    /// then unpacks it.
-    fn install(
+    /// Writes `download` after the first `start` bytes of the partial file, which is kept if the download breaks off.
+    fn save(
         &self,
         download: impl Read,
         start: u64,
         directory: &Path,
-        mut on_length: impl FnMut(u64) -> Result<(), String>,
+        cancelled: &AtomicBool,
+        mut on_length: impl FnMut(u64),
     ) -> Result<(), String> {
         let open = || {
-            let mut packed =
-                OpenOptions::new().write(true).create(true).truncate(false).open(self.packed(directory))?;
-            packed.set_len(start)?;
-            packed.seek(SeekFrom::End(0))?;
-            Ok(packed)
+            let mut part = OpenOptions::new().write(true).create(true).truncate(false).open(self.part(directory))?;
+            part.set_len(start)?;
+            part.seek(SeekFrom::End(0))?;
+            Ok(part)
         };
-        let packed = open().map_err(|error| storage_error(&error))?;
+        let mut part = open().map_err(|error| storage_error(&error))?;
         let mut length = start;
-        copy(
+        read_chunks(
             download,
-            &packed,
+            cancelled,
             |error| unreachable_server(&error),
             |chunk| {
                 length += chunk.len() as u64;
-                on_length(length)
+                on_length(length);
+                part.write_all(chunk)
             },
         )?;
-        self.unpack(directory)
+        part.sync_all().map_err(|error| storage_error(&error))
     }
 
-    /// Unpacks the complete download, or deletes it if its size or hash is wrong.
-    fn unpack(&self, directory: &Path) -> Result<(), String> {
-        let packed = self.packed(directory);
-        let bytes = fs::read(&packed).map_err(|error| storage_error(&error))?;
-        let sha256: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
-        let damaged = format!("The downloaded file {}.gz is damaged", self.name);
-        if bytes.len() as u64 != self.size || sha256 != self.sha256 {
-            let _ = fs::remove_file(&packed);
+    /// Puts the complete download in place, or deletes it if its size or hash is wrong.
+    fn install(&self, directory: &Path, cancelled: &AtomicBool) -> Result<(), String> {
+        let part = self.part(directory);
+        let open = || File::open(&part).map_err(|error| storage_error(&error));
+        let mut hash = Sha256::new();
+        read_chunks(
+            open()?,
+            cancelled,
+            |error| storage_error(&error),
+            |chunk| {
+                hash.update(chunk);
+                Ok(())
+            },
+        )?;
+        let sha256: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+        let damaged = format!("The downloaded file {} is damaged", self.download_name());
+        if self.downloaded_size(directory) != self.size || sha256 != self.sha256 {
+            let _ = fs::remove_file(&part);
             return Err(damaged);
+        }
+        if !self.is_gzipped {
+            return fs::rename(&part, self.path(directory)).map_err(|error| storage_error(&error));
         }
         let unpacked = directory.join(format!("{}.part", self.name));
         let result = File::create(&unpacked)
             .map_err(|error| storage_error(&error))
-            .and_then(|file| {
-                copy(GzDecoder::new(bytes.as_slice()), &file, |_| damaged, |_| Ok(()))?;
+            .and_then(|mut file| {
+                read_chunks(GzDecoder::new(open()?), cancelled, |_| damaged, |chunk| file.write_all(chunk))?;
                 file.sync_all().map_err(|error| storage_error(&error))
             })
             .and_then(|()| fs::rename(&unpacked, self.path(directory)).map_err(|error| storage_error(&error)));
-        let _ = fs::remove_file(if result.is_ok() { packed } else { unpacked });
+        let _ = fs::remove_file(if result.is_ok() { part } else { unpacked });
         result
     }
 }
@@ -261,22 +454,24 @@ impl Transcriber {
     }
 }
 
-/// Writes everything from `reader` to `file`, passing each chunk to `on_chunk`, which can end it.
-fn copy(
+/// Passes everything from `reader` to `on_chunk` piece by piece, until `cancelled` is set.
+fn read_chunks(
     mut reader: impl Read,
-    mut file: &File,
+    cancelled: &AtomicBool,
     read_error: impl FnOnce(io::Error) -> String,
-    mut on_chunk: impl FnMut(&[u8]) -> Result<(), String>,
+    mut on_chunk: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> Result<(), String> {
     let mut buffer = vec![0; 1 << 16];
     loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("cancelled".to_string());
+        }
         let length = match reader.read(&mut buffer) {
             Ok(0) => return Ok(()),
             Ok(length) => length,
             Err(error) => return Err(read_error(error)),
         };
-        file.write_all(&buffer[..length]).map_err(|error| storage_error(&error))?;
-        on_chunk(&buffer[..length])?;
+        on_chunk(&buffer[..length]).map_err(|error| storage_error(&error))?;
     }
 }
 
@@ -286,8 +481,8 @@ fn unreachable_server(error: &dyn Error) -> String {
 
 fn storage_error(error: &io::Error) -> String {
     match error.kind() {
-        io::ErrorKind::StorageFull => "The disk is too full for the speech model".to_string(),
-        _ => format!("The speech model can't be saved: {error}"),
+        io::ErrorKind::StorageFull => "The disk is too full for the model".to_string(),
+        _ => format!("The model can't be saved: {error}"),
     }
 }
 
@@ -298,13 +493,24 @@ mod tests {
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
+    const GB: u64 = 1 << 30;
+
     /// A gzipped file and its description, with a hash that isn't its own.
     fn damaged_download() -> (Vec<u8>, ModelFile) {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(b"not the model").unwrap();
         let download = encoder.finish().unwrap();
-        let file = ModelFile { name: "ar.tzf", size: download.len() as u64, sha256: RECOGNIZER.sha256 };
+        let file = ModelFile { size: download.len() as u64, ..RECOGNIZER };
         (download, file)
+    }
+
+    /// Saves the last part of a download, from `start` on, and installs it.
+    fn finish(file: &ModelFile, download: &[u8], start: usize, directory: &Path) -> Result<(), String> {
+        let cancelled = AtomicBool::new(false);
+        let mut lengths = Vec::new();
+        file.save(&download[start..], start as u64, directory, &cancelled, |length| lengths.push(length))?;
+        assert_eq!(lengths, [file.size]);
+        file.install(directory, &cancelled)
     }
 
     #[test]
@@ -312,7 +518,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let (download, file) = damaged_download();
 
-        let result = file.install(download.as_slice(), 0, directory.path(), |_| Ok(()));
+        let result = finish(&file, &download, 0, directory.path());
 
         assert_eq!(result, Err("The downloaded file ar.tzf.gz is damaged".to_string()));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
@@ -322,16 +528,25 @@ mod tests {
     fn a_resumed_download_with_a_wrong_joined_hash_leaves_no_file() {
         let directory = tempfile::tempdir().unwrap();
         let (download, file) = damaged_download();
-        fs::write(file.packed(directory.path()), &download[..10]).unwrap();
-        let mut lengths = Vec::new();
+        fs::write(file.part(directory.path()), &download[..10]).unwrap();
 
-        let result = file.install(&download[10..], 10, directory.path(), |length| {
-            lengths.push(length);
-            Ok(())
-        });
+        let result = finish(&file, &download, 10, directory.path());
 
-        assert_eq!(lengths, [file.size]);
         assert_eq!(result, Err("The downloaded file ar.tzf.gz is damaged".to_string()));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_translator_suits_up_to_60_percent_of_memory_and_may_be_slow_up_to_75() {
+        let memory = 100 * GB;
+        let verdict = |percent: u64, extra: u64| {
+            let speech_memory = percent * GB - TRANSLATORS[0].memory + extra;
+            verdicts(memory, speech_memory)[0]
+        };
+        assert_eq!(verdict(60, 0), Verdict::Recommended);
+        assert_eq!(verdict(60, 1), Verdict::MaySlow);
+        assert_eq!(verdict(75, 0), Verdict::MaySlow);
+        assert_eq!(verdict(75, 1), Verdict::NotSuitable);
+        assert_eq!(verdicts(memory, 0), [Verdict::Recommended, Verdict::Suitable, Verdict::Suitable]);
     }
 }

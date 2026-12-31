@@ -1,13 +1,14 @@
+mod models;
+
 use std::env;
 use std::io;
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
-use masry_dictate::dictionary::corrected;
-use masry_dictate::flow::{Action, Dictation, Flow, Indicator, Notice, Target};
+use masry_dictate::flow::{Action, Flow, Indicator, Notice, Target};
 use masry_dictate::history::{self, HistoryEntry};
 use masry_dictate::keys::{DictationKey, MODIFIERS};
-use masry_dictate::model::{CATALOG, ModelStatus};
+use masry_dictate::model::ModelStatus;
 use masry_dictate::settings::Settings;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::Security::{
@@ -22,6 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{self, HSTRING};
 
+pub use self::models::ModelError;
+use self::models::Models;
 use crate::clipboard::{self, Saved};
 use crate::engine::{Engine, Job};
 use crate::events::{Event, Sender};
@@ -56,6 +59,7 @@ pub struct App {
     recording: Option<Recording>,
     saved_clipboard: Option<Saved>,
     engine: Engine,
+    models: Models,
     hook: Hook,
     overlay: Overlay,
     tray: Tray,
@@ -73,18 +77,10 @@ impl App {
         let history_file = directory.join("History.jsonl");
         let events = Sender::new(window);
         let models = directory.join("Models");
-        let [speech_model] = &CATALOG;
-        let is_downloaded = speech_model.is_downloaded(&models);
-        let engine = Engine::start(speech_model, models, events);
-        let mut model = ModelStatus::Missing { error: None };
-        if is_downloaded {
-            model = ModelStatus::Loading;
-            engine.send(Job::Load);
-        }
         let mut app = Self {
             window,
             events,
-            flow: Flow::new(settings.dictation_key, model),
+            flow: Flow::new(settings.dictation_key, ModelStatus::Missing),
             history: history::load(&history_file),
             history_file,
             history_error: None,
@@ -94,13 +90,15 @@ impl App {
             hook: Hook::start(settings.dictation_key, events)?,
             settings,
             settings_file,
-            engine,
+            engine: Engine::start(models.clone(), events),
+            models: Models::new(models),
             overlay: Overlay::new()?,
             tray: Tray::new(window, String::new())?,
             tooltip: String::new(),
             ticking: false,
             ticks_seen_up: 0,
         };
+        app.load_models();
         app.refresh();
         Ok(app)
     }
@@ -117,18 +115,23 @@ impl App {
                 self.flow.press(now)
             }
             Event::Interrupt => self.flow.interrupt(now),
-            Event::Release { destination } => self.flow.release(destination, SystemTime::now(), now),
-            Event::Model(status) => {
-                self.set_model(status);
+            Event::Release { destination } => {
+                let target = self.target();
+                self.flow.release(destination, target, SystemTime::now(), now)
+            }
+            Event::Downloading { percent } => {
+                self.downloading(percent);
                 Vec::new()
             }
-            Event::Transcribed { id, transcript } => {
-                let result = transcript.map(|transcript| {
-                    let output = corrected(&transcript, &self.settings.dictionary);
-                    Dictation { transcript, output }
-                });
-                self.flow.transcribed(id, result, now)
+            Event::Downloaded { result } => {
+                self.downloaded(result);
+                Vec::new()
             }
+            Event::Loaded { model, result } => {
+                self.loaded(model, result);
+                Vec::new()
+            }
+            Event::Dictated { id, result } => self.flow.finished(id, result, now),
             Event::Listening { id } => {
                 self.check_microphone();
                 self.flow.listening(id);
@@ -175,6 +178,8 @@ impl App {
             recent: self.history.iter().rev().take(RECENT_COUNT).cloned().collect(),
             last_error: self.flow.last_error.clone(),
             history_error: self.history_error.clone(),
+            has_translator: self.models.translator.is_some(),
+            target: self.target(),
         }
     }
 
@@ -200,6 +205,9 @@ impl App {
     pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let mut settings = self.settings.clone();
         change(&mut settings);
+        if settings == self.settings {
+            return Ok(());
+        }
         settings.save(&self.settings_file).map_err(|error| format!("The settings can't be saved: {error}"))?;
         if settings.dictation_key != self.settings.dictation_key {
             self.hook.set_key(settings.dictation_key);
@@ -222,44 +230,6 @@ impl App {
         history::clear(&self.history_file)?;
         self.history.clear();
         Ok(())
-    }
-
-    pub fn model(&self) -> &ModelStatus {
-        &self.flow.model
-    }
-
-    pub fn download_model(&mut self) {
-        if matches!(self.flow.model, ModelStatus::Missing { .. }) {
-            self.set_model(ModelStatus::Downloading { percent: 0 });
-            self.refresh();
-            self.engine.send(Job::Download);
-        }
-    }
-
-    pub fn cancel_download(&self) {
-        self.engine.cancel_download();
-    }
-
-    /// Tries again to load the model after a failure.
-    pub fn load_model(&mut self) {
-        if matches!(self.flow.model, ModelStatus::LoadFailed(_)) {
-            self.set_model(ModelStatus::Loading);
-            self.refresh();
-            self.engine.send(Job::Load);
-        }
-    }
-
-    /// The model is downloaded and no dictation needs it.
-    pub fn can_delete_model(&self) -> bool {
-        matches!(self.flow.model, ModelStatus::Ready | ModelStatus::LoadFailed(_)) && self.flow.is_idle()
-    }
-
-    pub fn delete_model(&mut self) {
-        if self.can_delete_model() {
-            self.set_model(ModelStatus::Loading);
-            self.refresh();
-            self.engine.send(Job::Delete);
-        }
     }
 
     /// Puts a text chosen in the menu on the clipboard.
@@ -302,12 +272,14 @@ impl App {
                     }
                     Vec::new()
                 }
-                Action::Transcribe { id, samples } => {
-                    self.engine.send(Job::Transcribe { id, samples });
+                Action::Dictate { id, samples, target } => {
+                    let dictionary = self.settings.dictionary.clone();
+                    self.engine.send(Job::Dictate { id, samples, dictionary, target });
                     Vec::new()
                 }
-                Action::AppendHistory { key_up, dictation } => {
-                    let entry = HistoryEntry::new(key_up, dictation.output, dictation.transcript);
+                Action::AppendHistory { key_up, dictation, target } => {
+                    let speech = self.models.speech.expect("a dictation needs a speech model");
+                    let entry = HistoryEntry::new(key_up, dictation, target, speech, self.models.translator);
                     self.history_error =
                         history::append(&self.history_file, &entry).err().map(|error| error.to_string());
                     self.history.push(entry);
@@ -345,7 +317,7 @@ impl App {
         let ticking = indicator.is_some() || self.flow.key_is_down() || !self.flow.is_idle();
         if ticking != self.ticking {
             self.ticking = ticking;
-            // Whether the model can be deleted changes with it.
+            // Whether the models can be changed depends on it.
             settings_window::post(WM_MODEL_CHANGED);
             unsafe {
                 if ticking {
@@ -371,11 +343,6 @@ impl App {
 
     fn status(&self) -> Status {
         Status::new(&self.flow, self.microphone)
-    }
-
-    fn set_model(&mut self, model: ModelStatus) {
-        self.flow.model = model;
-        settings_window::post(WM_MODEL_CHANGED);
     }
 }
 

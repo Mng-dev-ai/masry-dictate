@@ -44,7 +44,7 @@ jobs:
   windows-x64:
     needs: clip
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: windows
@@ -72,33 +72,31 @@ jobs:
         with:
           path: *built
           key: ${{ steps.built.outputs.cache-primary-key }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: clips
-          path: windows/target/clips
-      - name: Proof of both runtimes in one process
-        shell: bash
-        run: |
-          cargo build --release --locked --example both
-          ls -l target/release/*.dll target/release/examples
-          find target/release/build -name CMakeCache.txt | xargs grep -HE 'GGML_(NATIVE|AVX|SSE42|FMA|F16C|BMI)[A-Z0-9_]*:' | sed 's/.*build.//'
-          export PATH="$PWD/target/release:$PATH"
-          curl -fsSL -o sde.tar.xz https://downloadmirror.intel.com/915934/sde-external-10.8.0-2026-03-15-win.tar.xz
-          /c/Windows/System32/tar.exe -xf sde.tar.xz
-          ./sde-external-10.8.0-2026-03-15-win/sde.exe -nhm -- target/release/examples/both.exe || echo "SDE exit $?"
-          get() { for try in 1 2 3 4 5; do curl -fsSL -C - --speed-limit 100000 --speed-time 30 -o "$1" "https://huggingface.co/$2" && break; done; echo "$3 *$1" | sha256sum -c; }
-          get nano.gguf handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf 2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89
-          get nile.gguf mradermacher/Nile-Chat-4B-GGUF/resolve/3e4cf41e8a0cd6292831f09afef27644125c26fa/Nile-Chat-4B.Q4_K_M.gguf 9ab2de4f11195f5cb0e106403cf20a39785728aa12d9418b7a939b6df27e61d2
-          target/release/examples/both.exe nano.gguf nile.gguf target/clips/*.wav
-          rm *.gguf
       - name: Check that no Visual C++ runtime is needed
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $dumpbin = & $vswhere -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
-          $dependents = & $dumpbin /dependents target\release\masry-dictate.exe
-          $dependents
-          if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
-          if ($dependents -match 'vcruntime|msvcp') { throw 'The exe needs the Visual C++ runtime' }
+          foreach ($file in 'masry-dictate.exe', 'transcribe.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-cpu.dll') {
+            $dependents = & $dumpbin /dependents "target\release\$file"
+            $dependents
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin failed for $file" }
+            if ($dependents -match 'vcruntime|msvcp|vcomp') { throw "$file needs the Visual C++ runtime" }
+          }
+      - name: Check the instructions that the C++ libraries are built for
+        shell: bash
+        run: |
+          caches=$(find target/release/build -name CMakeCache.txt)
+          [ "$(grep -l '^GGML_AVX2:BOOL=ON' $caches | wc -l)" = 2 ]
+          ! grep -HE '^GGML_(NATIVE|AVX512[A-Z0-9_]*):BOOL=ON' $caches
+      - name: Start the app on an emulated processor without AVX
+        run: |
+          $name = 'sde-external-10.8.0-2026-03-15-win'
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\sde.tar.xz" "https://downloadmirror.intel.com/915934/$name.tar.xz"
+          7z x "$env:RUNNER_TEMP\sde.tar.xz" "-o$env:RUNNER_TEMP" | Out-Null
+          7z x "$env:RUNNER_TEMP\sde.tar" "-oC:\sde" | Out-Null
+          & "C:\sde\$name\sde.exe" -nhm -- (Resolve-Path target\release\masry-dictate.exe) --quit
+          Write-Host "Exit code $LASTEXITCODE"
+          exit 0
       - name: Collect the licences of the linked crates
         shell: bash
         env:
@@ -110,6 +108,9 @@ jobs:
           echo "$SHA256 *target/about.tar.gz" | sha256sum -c
           tar -xzf target/about.tar.gz -C target
           "target/$name/cargo-about" about generate --locked --fail about.hbs -o target/THIRD-PARTY-NOTICES.txt
+          for holder in 'transcribe.cpp authors' 'ggml authors' 'Rich Geldreich' 'Silero Team'; do
+            grep -q "Copyright.*$holder" target/THIRD-PARTY-NOTICES.txt
+          done
       - name: Package
         run: |
           $packages = (cargo metadata --format-version 1 --locked | ConvertFrom-Json).packages
@@ -117,32 +118,63 @@ jobs:
           $license = Join-Path (Split-Path ($packages | Where-Object name -EQ tinyasr).manifest_path) LICENSE
           iscc "/DAppVersion=$version" "/DTinyasrLicense=$license" installer.iss
           if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
-          Get-ChildItem target\installer, target\release\masry-dictate.exe | Format-Table Name, Length
+          Get-ChildItem target\installer, target\release\masry-dictate.exe, target\release\*.dll | Format-Table Name, Length
       - uses: actions/upload-artifact@v7
         with:
           name: Masry-Dictate-Windows-installer
           path: windows/target/installer/*.exe
           if-no-files-found: error
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: windows/target/clips
       - name: Install a virtual audio cable
         uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
       - name: End-to-end test
-        timeout-minutes: 15
+        timeout-minutes: 60
         run: |
           pip install --quiet pillow
           $installer = Get-ChildItem target\installer\*.exe
-          python e2e/run.py $installer.FullName target/clips target/e2e
+          python e2e/run.py $installer.FullName target/clips target/e2e --translate
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: end-to-end
           path: windows/target/e2e
 
+  windows-models:
+    needs: windows-x64
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Masry-Dictate-Windows-installer
+          path: installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: clips
+      - name: Install a virtual audio cable
+        uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
+      - name: Use the large models
+        run: |
+          pip install --quiet pillow
+          $installer = Get-ChildItem installer\*.exe
+          python windows/e2e/models.py $installer.FullName clips e2e
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: end-to-end-models
+          path: e2e
+
   windows-arm:
     needs: windows-x64
     runs-on: windows-11-arm
     # Informs only: other windows on this runner's desktop take the focus.
     continue-on-error: true
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -162,7 +194,7 @@ jobs:
           # Windows starts this program, which exits at once, in place of wsl.exe.
           Set-ItemProperty $key Debugger "$env:SystemRoot\System32\systray.exe"
       - name: End-to-end test
-        timeout-minutes: 20
+        timeout-minutes: 45
         run: |
           pip install --quiet pillow
           $installer = Get-ChildItem installer\*.exe

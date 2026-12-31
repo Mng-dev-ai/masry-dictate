@@ -20,7 +20,8 @@ const NEW: i32 = 1202;
 const WORD: i32 = 1203;
 const SCROLL: i32 = 1204;
 const ADD: i32 = 1205;
-const ERROR: i32 = 1206;
+/// An error, or else what is noteworthy about the entry shown.
+const NOTE: i32 = 1206;
 const SAVE: i32 = 1207;
 const CANCEL: i32 = 1208;
 const DELETE: i32 = 1209;
@@ -190,7 +191,7 @@ fn save(page: HWND) {
     });
     match saved {
         Ok(dictionary) => store(page, dictionary, Some(word.trim().to_string())),
-        Err(message) => set_text(control(page, ERROR), &message),
+        Err(message) => set_text(control(page, NOTE), &message),
     }
 }
 
@@ -201,7 +202,7 @@ fn store(page: HWND, dictionary: Dictionary, word: Option<String>) {
             show_dictionary(page, dictionary, word);
             focus(page, WORD);
         }
-        Some(Err(message)) => set_text(control(page, ERROR), &message),
+        Some(Err(message)) => set_text(control(page, NOTE), &message),
         None => {}
     }
 }
@@ -218,16 +219,24 @@ fn show_dictionary(page: HWND, dictionary: Dictionary, word: Option<String>) {
 
 /// Puts the entry for `word`, or an empty one, in the form.
 fn show_entry(page: HWND, word: Option<String>) {
-    let word = FORM.with_borrow_mut(|form| {
+    let (word, note) = FORM.with_borrow_mut(|form| {
         form.edited = word;
         form.first = 0;
         let (word, spellings) = form.stored();
         let word = word.to_string();
         form.spellings = spellings;
-        word
+        let is_without_spellings = form.dictionary.get(&word).is_some_and(Vec::is_empty);
+        let note = if form.dictionary.is_empty() {
+            "No words yet."
+        } else if is_without_spellings {
+            "No spellings yet — this entry corrects nothing."
+        } else {
+            ""
+        };
+        (word, note)
     });
     set_text(control(page, WORD), &word);
-    set_text(control(page, ERROR), "");
+    set_text(control(page, NOTE), note);
     show_spellings(page);
 }
 
