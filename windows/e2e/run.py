@@ -35,6 +35,8 @@ SETTINGS = DATA / "Settings.json"
 WEATHER = "الجو جميل اليوم في مدينة القاهرة"
 SCHOOL = "ذهب الولد إلى المدرسة في الصباح"
 SCHOOL_CORRECTED = "ذهب الولد إلى الجامعة في الصباح"
+# The Cohere models write the word between these with or without its hamza.
+SCHOOL_PARTS = ["ذهب الولد", "الجامعة في الصباح"]
 DICTIONARY = {"الجامعة": ["المدرسة"], ".NET": ["دوت نت"], "C++": ["سي بلس بلس", "C plus"], "أحمد": ["Ahmed"]}
 # What the translation of SCHOOL_CORRECTED must contain.
 SCHOOL_ENGLISH = ["boy", "university", "morning"]
@@ -578,10 +580,14 @@ class Desktop:
         return next(w for w in windows_of(self.control(model.row)) if user32.GetDlgCtrlID(w) == number)
 
     def click_model(self, model, number):
-        """Clicks a control of a model's row, after scrolling the page with the wheel until it shows."""
-        focus(find_dialog(SETTINGS_TITLE), "Settings")
         window = self.model_control(model, number)
-        page = rectangle(user32.GetParent(self.control(model.row)))
+        self.scroll_to(window)
+        click(window)
+
+    def scroll_to(self, window):
+        """Scrolls the Models page with the wheel until a control of one of its rows shows."""
+        focus(find_dialog(SETTINGS_TITLE), "Settings")
+        page = rectangle(user32.GetParent(user32.GetParent(window)))
         user32.SetCursorPos((page.left + page.right) // 2, (page.top + page.bottom) // 2)
         for _ in range(40):
             area = rectangle(window)
@@ -590,8 +596,8 @@ class Desktop:
             user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, WHEEL_DELTA if area.top < page.top else -WHEEL_DELTA, 0)
             time.sleep(0.1)
         else:
-            raise Failure(f"control {number} of {model.id} can't be scrolled into view")
-        click(window)
+            raise Failure("a row of the Models page can't be scrolled into view")
+        time.sleep(0.2)
 
     def finish_download(self, model, minutes):
         """Waits until the started download is complete, using Retry when it fails."""
@@ -1087,10 +1093,12 @@ class Desktop:
         require(self.model_text(NILE_4B_4_BIT, MODEL_ACTION) == "&Download", "Cancel did not stop the download")
         self.accept_terms(NILE_4B_4_BIT)
         received, _ = self.dictate_into_notepad("weather", WEATHER_CORRECTED)
-        passed("dictation during a download", f"{received!r}")
+        reached = size_of(MODELS / f"{NILE_4B_4_BIT.file}.part")
+        passed("dictation during a download", f"{received!r}, with {reached} bytes downloaded")
         self.open_settings(MODELS_PAGE)
         self.finish_download(NILE_4B_4_BIT, 40)
         seconds = self.select_model(NILE_4B_4_BIT)
+        self.scroll_to(self.model_control(NILE_4B_4_BIT, DELETE_MODEL))
         self.screenshot("settings-models-translator")
         passed("translator selected", f"ready after {seconds:.1f} s")
         self.close_settings()
@@ -1099,7 +1107,8 @@ class Desktop:
         self.dictate_into_notepad("school", *SCHOOL_ENGLISH, after=self.screenshot_preparing)
         entry = history()[-1]
         require(set(entry) == {"id", "date", "output", "transcript", "language", "speech", "translator"}
-                and SCHOOL_CORRECTED in entry["transcript"] and entry["language"] == "English", f"History holds {entry}")
+                and all(part in entry["transcript"] for part in SCHOOL_PARTS) and entry["language"] == "English",
+                f"History holds {entry}")
         passed("translation in History", json.dumps(entry, ensure_ascii=False))
         self.time_dictations(NANO, "school", *SCHOOL_ENGLISH, translator=NILE_4B_4_BIT)
 
@@ -1116,7 +1125,7 @@ class Desktop:
         passed("translation in Settings", f"History shows {shown}, General shows English")
 
         self.choose_output(ARABIC_ONLY)
-        received, _ = self.dictate_into_notepad("school", SCHOOL_CORRECTED)
+        received, _ = self.dictate_into_notepad("school", *SCHOOL_PARTS)
         require(history()[-1]["translator"] is None, f"History holds {history()[-1]}")
         passed("Egyptian Arabic again", f"{received!r}")
 
@@ -1124,7 +1133,7 @@ class Desktop:
         self.open_settings(MODELS_PAGE)
         self.select_model(NO_TRANSLATOR)
         self.close_settings()
-        received, _ = self.dictate_into_notepad("school", SCHOOL_CORRECTED)
+        received, _ = self.dictate_into_notepad("school", *SCHOOL_PARTS)
         passed("Arabic only", f"with French chosen, no translator typed {received!r}")
         self.open_settings(MODELS_PAGE)
         self.select_model(NILE_4B_4_BIT)
@@ -1153,6 +1162,7 @@ class Desktop:
 
     def screenshot_preparing(self):
         wait_for(lambda: indicator() == "Preparing English text…", 5, "the indicator did not say Preparing")
+        time.sleep(0.2)
         self.screenshot("indicator-preparing")
 
     def update(self):
@@ -1168,7 +1178,7 @@ class Desktop:
         require(fingerprints(DATA) == before, "the relaunch changed the app's data")
         passed("relaunch", f"ready after {statuses}")
         in_use = json.loads(SETTINGS.read_text("utf-8"))
-        expected = SCHOOL_ENGLISH if in_use["translator"] else [SCHOOL_CORRECTED]
+        expected = SCHOOL_ENGLISH if in_use["translator"] else SCHOOL_PARTS
         received, seconds = self.dictate_into_notepad("school", *expected)
         passed(f"MEMORY {in_use['speech']} + {in_use['translator']}", f"{peak_memory()}; {received!r} in {seconds:.2f} s")
 

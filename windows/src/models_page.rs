@@ -50,6 +50,8 @@ const CONTENTS: RECT = RECT { left: 0, top: 0, right: 0, bottom: 464 };
 /// How far one step of the wheel or an arrow scrolls, in pixels.
 const LINE: i32 = 40;
 const MB: u64 = 1 << 20;
+/// Sizes under this are shown in MB.
+const SMALL: u64 = 100 * MB;
 /// Models larger than this are slow while Windows translates the app for an ARM processor.
 const LARGE: u64 = GB;
 const AGREE: i32 = 100;
@@ -107,7 +109,7 @@ impl Row {
             row.state = match download.is_cancelled() {
                 // It can take until the server answers.
                 true => "Cancelling…".to_string(),
-                false => format!("{} of {}", size(total * u64::from(download.percent) / 100), size(total)),
+                false => progress(total * u64::from(download.percent) / 100, total),
             };
             row.percent = Some(download.percent);
             row.action = Some(("&Cancel", !download.is_cancelled()));
@@ -449,9 +451,10 @@ fn bring_into_view(row: HWND) {
 }
 
 fn size(bytes: u64) -> String {
-    if bytes < 100 * MB {
-        format!("{} MB", (bytes + MB / 2) / MB)
-    } else {
-        format!("{:.1} GB", bytes as f64 / GB as f64)
-    }
+    if bytes < SMALL { format!("{} MB", (bytes + MB / 2) / MB) } else { format!("{:.1} GB", bytes as f64 / GB as f64) }
+}
+
+fn progress(done: u64, total: u64) -> String {
+    let done = if total < SMALL { format!("{}", done / MB) } else { format!("{:.1}", done as f64 / GB as f64) };
+    format!("{done} of {}", size(total))
 }
