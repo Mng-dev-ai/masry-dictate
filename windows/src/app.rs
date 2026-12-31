@@ -67,6 +67,8 @@ pub struct App {
     /// The key of the last press; the settings may have changed since.
     pressed_key: DictationKey,
     ticking: bool,
+    /// Whether the flow was idle when the Models page was last told.
+    was_idle: bool,
     ticks_seen_up: u32,
 }
 
@@ -99,6 +101,7 @@ impl App {
             tray: Tray::new(window, String::new())?,
             tooltip: String::new(),
             ticking: false,
+            was_idle: true,
             ticks_seen_up: 0,
         };
         app.load_models();
@@ -322,11 +325,14 @@ impl App {
     /// Brings the indicator, the tooltip and the timer in line with the flow.
     fn refresh(&mut self) {
         let indicator = self.flow.indicator(Instant::now());
-        let ticking = indicator.is_some() || self.flow.key_is_down() || !self.flow.is_idle();
+        let is_idle = self.flow.is_idle();
+        if is_idle != self.was_idle {
+            self.was_idle = is_idle;
+            settings_window::post(WM_MODEL_CHANGED);
+        }
+        let ticking = indicator.is_some() || self.flow.key_is_down() || !is_idle;
         if ticking != self.ticking {
             self.ticking = ticking;
-            // Whether the models can be changed depends on it.
-            settings_window::post(WM_MODEL_CHANGED);
             unsafe {
                 if ticking {
                     SetTimer(Some(self.window), TICK_TIMER, TICK_INTERVAL_MS, None);

@@ -627,6 +627,8 @@ class Desktop:
 
     def select_model(self, model):
         """Selects a downloaded model, or no translator, and returns how long loading took."""
+        wait_for(lambda: user32.IsWindowEnabled(self.model_control(model, MODEL_NAME)), 10,
+                 f"{model.id or 'Arabic only'} can't be selected")
         started = time.monotonic()
         self.click_model(model, MODEL_NAME)
         wait_for(lambda: self.model_text(model, MODEL_STATE) == "In use" and status() == "Ready", 180,

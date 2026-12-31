@@ -53,6 +53,11 @@ impl ModelError {
             Self::Settings(message) => message.clone(),
         }
     }
+
+    /// Whether Retry repeats what failed.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Download(_) | Self::Load(_))
+    }
 }
 
 impl Models {

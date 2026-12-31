@@ -7,15 +7,15 @@ use windows::Win32::UI::Controls::{
     TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDCBF_CANCEL_BUTTON, TDF_ENABLE_HYPERLINKS, TDN_HYPERLINK_CLICKED,
     TaskDialogIndirect,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, VK_LBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, IsWindowEnabled, VK_LBUTTON};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_SETCHECK, BN_CLICKED, BN_SETFOCUS, CreateDialogParamW, GA_ROOT, GWLP_ID, GetAncestor, GetClientRect,
-    GetDlgCtrlID, GetParent, GetScrollInfo, GetWindowRect, HWND_TOP, IsWindowVisible, MapDialogRect, SB_BOTTOM,
-    SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT,
-    SCROLLBAR_COMMAND, SCROLLINFO, SIF_ALL, SIF_PAGE, SIF_POS, SIF_RANGE, SW_ERASE, SW_INVALIDATE, SW_SCROLLCHILDREN,
-    SW_SHOWNORMAL, SWP_NOACTIVATE, ScrollWindowEx, SetWindowLongPtrW, SetWindowPos, WHEEL_DELTA, WM_COMMAND,
-    WM_INITDIALOG, WM_MOUSEWHEEL, WM_NEXTDLGCTL, WM_SIZE, WM_VSCROLL,
+    GetDlgCtrlID, GetNextDlgTabItem, GetParent, GetScrollInfo, GetWindowRect, HWND_TOP, IsChild, IsWindowVisible,
+    MapDialogRect, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
+    SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO, SIF_ALL, SIF_PAGE, SIF_POS, SIF_RANGE, SW_ERASE, SW_INVALIDATE,
+    SW_SCROLLCHILDREN, SW_SHOWNORMAL, SWP_NOACTIVATE, ScrollWindowEx, SetWindowLongPtrW, SetWindowPos, WHEEL_DELTA,
+    WM_COMMAND, WM_INITDIALOG, WM_MOUSEWHEEL, WM_NEXTDLGCTL, WM_SIZE, WM_VSCROLL,
 };
 use windows::core::{HRESULT, PCWSTR, Result, w};
 
@@ -176,14 +176,6 @@ impl Row {
         set_visible(control(row, ACTION), self.action.is_some());
         set_enabled(control(row, DELETE), self.delete == Some(true));
         set_visible(control(row, DELETE), self.delete.is_some());
-
-        // A focused button that was hidden would leave the keyboard without a target.
-        let focused = unsafe { GetFocus() };
-        if [ACTION, DELETE].into_iter().any(|id| control(row, id) == focused)
-            && !unsafe { IsWindowVisible(focused) }.as_bool()
-        {
-            send(unsafe { GetAncestor(row, GA_ROOT) }, WM_NEXTDLGCTL, 0, 0);
-        }
     }
 }
 
@@ -280,13 +272,13 @@ fn on_click(row: HWND, button: i32, model: Option<&'static Model>) {
 fn act(row: HWND, model: &'static Model) {
     let state = with_app(|app| {
         let is_downloading = app.models().download.as_ref().is_some_and(|download| download.model == model);
-        let has_failed = app.models().errors.contains_key(model.id) && app.can_retry(model);
-        (is_downloading, has_failed, app.settings().accepted_gemma_terms)
+        let is_retry = app.models().errors.get(model.id).is_some_and(ModelError::is_retryable);
+        (is_downloading, is_retry, app.settings().accepted_gemma_terms)
     });
-    let Some((is_downloading, has_failed, has_accepted)) = state else { return };
+    let Some((is_downloading, is_retry, has_accepted)) = state else { return };
     if is_downloading {
         with_app(App::cancel_download);
-    } else if has_failed {
+    } else if is_retry {
         with_app(|app| app.retry(model));
     } else {
         if model.is_translator() && !has_accepted {
@@ -354,7 +346,7 @@ fn show(page: HWND) {
                 None => {
                     let is_in_use = app.models().translator.is_none();
                     let state = if is_in_use { "In use" } else { "" }.to_string();
-                    Row { is_in_use, can_select: app.models().speech.is_some(), state, ..Default::default() }
+                    Row { is_in_use, can_select: app.can_switch(), state, ..Default::default() }
                 }
             })
             .collect();
@@ -368,8 +360,21 @@ fn show(page: HWND) {
     set_visible(control(page, HINT), !has_speech);
     let none_suits = if none_suits { " · None of the translation models suit this PC." } else { "" };
     set_text(control(page, TRANSLATION), &format!("Translation (optional, pick one){none_suits}"));
+    // Disabling the focused control takes the focus from it.
+    let focused = unsafe { GetFocus() };
     for (id, row) in (FIRST_ROW..).zip(rows) {
         row.show(control(page, id));
+    }
+    // A focused control that was hidden or disabled would leave the keyboard without a target.
+    unsafe {
+        if IsChild(page, focused).as_bool()
+            && !(IsWindowVisible(focused).as_bool() && IsWindowEnabled(focused).as_bool())
+        {
+            let dialog = GetAncestor(page, GA_ROOT);
+            if let Ok(next) = GetNextDlgTabItem(dialog, Some(focused), false) {
+                send(dialog, WM_NEXTDLGCTL, next.0 as usize, 1);
+            }
+        }
     }
 }
 
