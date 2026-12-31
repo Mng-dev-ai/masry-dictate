@@ -12,7 +12,7 @@ use windows::core::{HSTRING, Result};
 
 const OPEN_ATTEMPTS: u32 = 20;
 const OPEN_INTERVAL: Duration = Duration::from_millis(10);
-/// Each with a zero DWORD: they keep the text out of the clipboard history and cloud sync.
+/// Each with a zero DWORD: they keep the contents out of the clipboard history and cloud sync.
 const EXCLUSIONS: [&str; 3] =
     ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
 
@@ -81,14 +81,16 @@ impl Clipboard {
         }
     }
 
-    fn write(&self, formats: &[(u32, Vec<u8>)]) -> Result<()> {
+    /// Replaces the contents with `formats`, marked with the exclusions.
+    fn write(&self, mut formats: Vec<(u32, Vec<u8>)>) -> Result<()> {
+        formats.extend(EXCLUSIONS.map(|name| (registered(name), vec![0; 4])));
         unsafe {
             EmptyClipboard()?;
             for (format, data) in formats {
                 let memory = GlobalAlloc(GMEM_MOVEABLE, data.len())?;
                 std::ptr::copy_nonoverlapping(data.as_ptr(), GlobalLock(memory).cast::<u8>(), data.len());
                 let _ = GlobalUnlock(memory);
-                if let Err(error) = SetClipboardData(*format, Some(HANDLE(memory.0))) {
+                if let Err(error) = SetClipboardData(format, Some(HANDLE(memory.0))) {
                     let _ = GlobalFree(Some(memory));
                     return Err(error);
                 }
@@ -99,9 +101,7 @@ impl Clipboard {
 
     fn write_text(&self, text: &str) -> Result<()> {
         let text = text.encode_utf16().chain([0]).flat_map(u16::to_ne_bytes).collect();
-        let mut formats = vec![(u32::from(CF_UNICODETEXT.0), text)];
-        formats.extend(EXCLUSIONS.map(|name| (registered(name), vec![0; 4])));
-        self.write(&formats)
+        self.write(vec![(u32::from(CF_UNICODETEXT.0), text)])
     }
 }
 
@@ -126,14 +126,14 @@ pub fn replace(owner: HWND, text: &str) -> Result<Saved> {
 }
 
 /// Puts back what the clipboard held, unless that was nothing or another app has written to it since.
-pub fn restore(owner: HWND, saved: &Saved) {
+pub fn restore(owner: HWND, saved: Saved) {
     if saved.formats.is_empty() {
         return;
     }
     if let Ok(clipboard) = Clipboard::open(owner)
         && unsafe { GetClipboardSequenceNumber() } == saved.sequence
     {
-        let _ = clipboard.write(&saved.formats);
+        let _ = clipboard.write(saved.formats);
     }
 }
 

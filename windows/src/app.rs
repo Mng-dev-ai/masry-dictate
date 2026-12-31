@@ -322,7 +322,7 @@ impl App {
                 },
                 Action::RestoreClipboard => {
                     if let Some(saved) = self.saved_clipboard.take() {
-                        clipboard::restore(self.window, &saved);
+                        clipboard::restore(self.window, saved);
                     }
                     Vec::new()
                 }
