@@ -10,8 +10,8 @@ use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE, WAIT_OBJEC
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE,
-    IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, eCapture,
-    eConsole,
+    IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceCollection, IMMDeviceEnumerator, MMDeviceEnumerator,
+    WAVEFORMATEX, eCapture, eConsole,
 };
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::{
@@ -90,8 +90,8 @@ impl Microphone {
 
     fn enumerate() -> Result<Vec<Self>> {
         unsafe {
-            let devices = enumerator()?.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
-            (0..devices.GetCount()?)
+            let (devices, count) = active_endpoints()?;
+            (0..count)
                 .map(|index| {
                     let device = devices.Item(index)?;
                     let id = device.GetId()?;
@@ -123,7 +123,10 @@ impl MicrophoneAccess {
             unsafe { RegGetValueW(root, key, w!("Value"), RRF_RT_REG_SZ, None, data, Some(&mut size)) }.is_ok()
                 && value.starts_with(unsafe { DENIED.as_wide() })
         };
-        Self { is_connected: !Microphone::active().is_empty(), is_allowed: !CONSENTS.into_iter().any(is_denied) }
+        Self {
+            is_connected: active_endpoints().is_ok_and(|(_, count)| count > 0),
+            is_allowed: !CONSENTS.into_iter().any(is_denied),
+        }
     }
 }
 
@@ -236,6 +239,15 @@ impl Stream {
 
 fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+}
+
+/// The connected microphones and how many there are.
+fn active_endpoints() -> Result<(IMMDeviceCollection, u32)> {
+    unsafe {
+        let devices = enumerator()?.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        let count = devices.GetCount()?;
+        Ok((devices, count))
+    }
 }
 
 fn device_name(device: &IMMDevice) -> Result<String> {

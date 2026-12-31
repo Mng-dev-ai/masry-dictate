@@ -801,7 +801,20 @@ class Desktop:
         self.click(SPELLING_FIELD)
         type_text(ADDED_SPELLING)
         self.screenshot("settings-dictionary-new")
+        slow = []
+        end = time.monotonic() + 6
+        while time.monotonic() < end:
+            started = time.monotonic()
+            user32.SendMessageW(find_window(MAIN_CLASS), 0, 0, None)
+            slow.append(time.monotonic() - started)
+            time.sleep(0.005)
+        print("DIAG slowest answers", [round(t, 3) for t in sorted(slow)[-8:]], "of", len(slow), flush=True)
+        before = SETTINGS.stat().st_mtime_ns
+        started = time.monotonic()
         self.click(SAVE_WORD)
+        wait_for(lambda: SETTINGS.exists() and SETTINGS.stat().st_mtime_ns != before, 10, "DIAG not saved")
+        print("DIAG saved after", time.monotonic() - started, flush=True)
+        time.sleep(0.5)
         saved = json.loads(SETTINGS.read_text("utf-8"))["dictionary"]
         require(saved == DICTIONARY | {ADDED_WORD: [ADDED_SPELLING]}, f"Settings.json holds {saved}")
         self.close_settings()
