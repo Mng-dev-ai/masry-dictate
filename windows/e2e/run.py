@@ -546,7 +546,7 @@ class Desktop:
     def run(self):
         for program in INTERRUPTING_PROGRAMS:
             subprocess.run(["taskkill", "/F", "/IM", program], capture_output=True)
-        DATA.mkdir(parents=True, exist_ok=True)
+        DATA.mkdir(parents=True)
         SETTINGS.write_text(json.dumps({"dictionary": DICTIONARY}, ensure_ascii=False), "utf-8")
         with HISTORY.open("w", encoding="utf-8", newline="\n") as file:
             for number, (date, text) in enumerate(SEEDED_HISTORY):
@@ -926,6 +926,8 @@ class Desktop:
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     installer, clips, output = map(lambda argument: Path(argument).resolve(), sys.argv[1:])
+    if DATA.exists():
+        sys.exit(f"{DATA} already exists: the script would overwrite its settings and history")
     output.mkdir(parents=True, exist_ok=True)
     desktop = Desktop(installer, clips, output)
     try:
