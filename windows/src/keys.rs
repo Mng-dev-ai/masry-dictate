@@ -63,7 +63,10 @@ enum Hold {
 /// Follows the dictation key through keyboard events.
 #[derive(Debug)]
 pub struct KeyTracker {
+    /// The key it follows; a held one until its release.
     key: DictationKey,
+    /// The key to follow from the next press.
+    next_key: DictationKey,
     hold: Hold,
     /// The Left Ctrl that is down is only the one Windows adds to AltGr.
     only_alt_gr_control: bool,
@@ -71,7 +74,17 @@ pub struct KeyTracker {
 
 impl KeyTracker {
     pub fn new(key: DictationKey) -> Self {
-        Self { key, hold: Hold::Up, only_alt_gr_control: false }
+        Self { key, next_key: key, hold: Hold::Up, only_alt_gr_control: false }
+    }
+
+    /// Follows `key` from the next press.
+    pub fn set_key(&mut self, key: DictationKey) {
+        self.next_key = key;
+    }
+
+    /// The key that was pressed last, or the one to press.
+    pub fn key(&self) -> DictationKey {
+        self.key
     }
 
     /// `is_down` tells whether a virtual key was down before this event.
@@ -89,6 +102,11 @@ impl KeyTracker {
         }
         if event.virtual_key == VK_LCONTROL && event.down {
             self.only_alt_gr_control = false;
+        }
+        // A held key that isn't down any more was released unseen.
+        if self.key != self.next_key && (self.hold == Hold::Up || !is_down(self.key.virtual_key())) {
+            self.key = self.next_key;
+            self.hold = Hold::Up;
         }
         if event.virtual_key != self.key.virtual_key() {
             return (event.down && self.hold == Hold::Down).then_some(Change::Interrupt);
@@ -184,6 +202,21 @@ mod tests {
         assert_eq!(tracker.handle(event(VK_LCONTROL, true), nothing_down), None);
         assert_eq!(tracker.handle(alt_gr_control, nothing_down), None);
         assert_eq!(tracker.handle(event(VK_RMENU, true), |key| key == VK_LCONTROL), Some(Change::Press));
+    }
+
+    #[test]
+    fn a_new_key_applies_from_the_press_after_the_hold() {
+        let right_control_down = |key| key == VK_RCONTROL;
+        let mut tracker = KeyTracker::new(DictationKey::RightControl);
+        assert_eq!(tracker.handle(event(VK_RCONTROL, true), nothing_down), Some(Change::Press));
+        tracker.set_key(DictationKey::RightAlt);
+        assert_eq!(tracker.handle(event(VK_RCONTROL, true), right_control_down), None);
+        assert_eq!(tracker.key(), DictationKey::RightControl);
+        assert_eq!(tracker.handle(event(VK_RCONTROL, false), right_control_down), Some(Change::Release));
+        assert_eq!(tracker.handle(event(VK_RCONTROL, true), nothing_down), None);
+        assert_eq!(tracker.handle(event(VK_RCONTROL, false), right_control_down), None);
+        assert_eq!(tracker.handle(event(VK_RMENU, true), nothing_down), Some(Change::Press));
+        assert_eq!(tracker.key(), DictationKey::RightAlt);
     }
 
     #[test]

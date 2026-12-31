@@ -1,4 +1,5 @@
 use masry_dictate::flow::{Dictation, Notice};
+use masry_dictate::keys::DictationKey;
 use masry_dictate::model::Model;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -8,7 +9,9 @@ pub const WM_EVENT: u32 = WM_APP;
 
 /// What the hook, download, engine and recorder threads tell the main thread.
 pub enum Event {
-    Press,
+    Press {
+        key: DictationKey,
+    },
     Interrupt,
     /// The dictation key went up while `destination` was the foreground window.
     Release {

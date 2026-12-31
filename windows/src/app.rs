@@ -64,6 +64,8 @@ pub struct App {
     overlay: Overlay,
     tray: Tray,
     tooltip: String,
+    /// The key of the last press; the settings may have changed since.
+    pressed_key: DictationKey,
     ticking: bool,
     ticks_seen_up: u32,
 }
@@ -88,6 +90,7 @@ impl App {
             recording: None,
             saved_clipboard: None,
             hook: Hook::start(settings.dictation_key, events)?,
+            pressed_key: settings.dictation_key,
             settings,
             settings_file,
             engine: Engine::start(models.clone(), events),
@@ -106,10 +109,11 @@ impl App {
     pub fn handle(&mut self, event: Event) {
         let now = Instant::now();
         let actions = match event {
-            Event::Press => {
+            Event::Press { key } => {
+                self.pressed_key = key;
                 self.ticks_seen_up = 0;
                 self.overlay.move_to_pointer_monitor();
-                if self.settings.dictation_key == DictationKey::RightAlt {
+                if key == DictationKey::RightAlt {
                     keyboard::tap_unassigned_key();
                 }
                 self.flow.press(now)
@@ -149,7 +153,7 @@ impl App {
 
     pub fn tick(&mut self) {
         let now = Instant::now();
-        if self.flow.key_is_down() && !keyboard::is_down(self.settings.dictation_key.virtual_key()) {
+        if self.flow.key_is_down() && !keyboard::is_down(self.pressed_key.virtual_key()) {
             self.ticks_seen_up += 1;
             if self.ticks_seen_up == LOST_RELEASE_TICKS {
                 self.hook.release_lost();

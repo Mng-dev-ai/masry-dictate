@@ -45,7 +45,7 @@ impl Hook {
                             .into_iter()
                             .find(|key| key.virtual_key() as usize == message.wParam.0)
                             .expect("sent by `set_key`");
-                        with_state(|tracker, _| *tracker = KeyTracker::new(key));
+                        with_state(|tracker, _| tracker.set_key(key));
                     }
                     _ => {}
                 }
@@ -55,6 +55,7 @@ impl Hook {
         Ok(Self { thread_id })
     }
 
+    /// Applies from the next press.
     pub fn set_key(&self, key: DictationKey) {
         let key = WPARAM(key.virtual_key() as usize);
         let _ = unsafe { PostThreadMessageW(self.thread_id, WM_SET_KEY, key, LPARAM(0)) };
@@ -76,7 +77,7 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, data: LPARAM) -> LR
             own: key.dwExtraInfo == OWN_EVENT_TAG,
         };
         with_state(|tracker, events| match tracker.handle(event, is_down) {
-            Some(Change::Press) => events.send(Event::Press),
+            Some(Change::Press) => events.send(Event::Press { key: tracker.key() }),
             Some(Change::Interrupt) => events.send(Event::Interrupt),
             Some(Change::Release) => {
                 let destination = unsafe { GetForegroundWindow() }.0 as isize;
