@@ -263,6 +263,10 @@ impl Flow {
         if let Some(notice) = not_ready {
             self.show(notice, now);
         } else {
+            // The release of the press before may have gone unseen.
+            if self.recording.take().is_some() {
+                self.actions.push(Action::StopRecording);
+            }
             let id = self.next_id;
             self.next_id += 1;
             self.recording = Some(Recording { id, start: now, has_audio: false });

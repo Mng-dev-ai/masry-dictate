@@ -65,13 +65,13 @@ enum Hold {
 pub struct KeyTracker {
     key: DictationKey,
     hold: Hold,
-    left_control: bool,
-    alt_gr_control: bool,
+    /// The Left Ctrl that is down is only the one Windows adds to AltGr.
+    only_alt_gr_control: bool,
 }
 
 impl KeyTracker {
     pub fn new(key: DictationKey) -> Self {
-        Self { key, hold: Hold::Up, left_control: false, alt_gr_control: false }
+        Self { key, hold: Hold::Up, only_alt_gr_control: false }
     }
 
     /// `is_down` tells whether a virtual key was down before this event.
@@ -79,35 +79,32 @@ impl KeyTracker {
         if event.own {
             return None;
         }
-        if event.virtual_key == VK_LCONTROL {
-            if event.scan_code == ALT_GR_CONTROL_SCAN {
-                self.alt_gr_control = event.down;
-                return None;
+        if event.virtual_key == VK_LCONTROL && event.scan_code == ALT_GR_CONTROL_SCAN {
+            if !event.down {
+                self.only_alt_gr_control = false;
+            } else if !is_down(VK_RMENU) {
+                self.only_alt_gr_control = !is_down(VK_LCONTROL);
             }
-            self.left_control = event.down;
+            return None;
         }
         if event.virtual_key != self.key.virtual_key() {
             return (event.down && self.hold == Hold::Down).then_some(Change::Interrupt);
         }
-        match (self.hold, event.down) {
-            (Hold::Up, true) if self.modifier_is_down(is_down) => {
-                self.hold = Hold::Ignored;
-                None
-            }
-            (Hold::Up, true) => {
-                self.hold = Hold::Down;
-                Some(Change::Press)
-            }
-            (Hold::Down, false) => {
-                self.hold = Hold::Up;
-                Some(Change::Release)
-            }
-            (Hold::Ignored, false) => {
-                self.hold = Hold::Up;
-                None
-            }
-            _ => None,
+        let previous = self.hold;
+        if !event.down {
+            self.hold = Hold::Up;
+            return (previous == Hold::Down).then_some(Change::Release);
         }
+        // Held but up before this event: its release went unseen, so this is a new press and not a repeat.
+        if previous != Hold::Up && is_down(event.virtual_key) {
+            return None;
+        }
+        if self.modifier_is_down(is_down) {
+            self.hold = Hold::Ignored;
+            return (previous == Hold::Down).then_some(Change::Interrupt);
+        }
+        self.hold = Hold::Down;
+        Some(Change::Press)
     }
 
     /// Forgets the held key, whose release went unseen, so the next press starts afresh.
@@ -116,10 +113,9 @@ impl KeyTracker {
     }
 
     fn modifier_is_down(&self, is_down: impl Fn(u32) -> bool) -> bool {
-        let only_alt_gr = self.alt_gr_control && !self.left_control;
         MODIFIERS
             .into_iter()
-            .filter(|&key| key != self.key.virtual_key() && !(key == VK_LCONTROL && only_alt_gr))
+            .filter(|&key| key != self.key.virtual_key() && !(key == VK_LCONTROL && self.only_alt_gr_control))
             .any(is_down)
     }
 }
@@ -143,7 +139,7 @@ mod tests {
         for other in [u32::from(b'C'), VK_LSHIFT] {
             let mut tracker = KeyTracker::new(DictationKey::RightControl);
             assert_eq!(tracker.handle(event(VK_RCONTROL, true), nothing_down), Some(Change::Press));
-            assert_eq!(tracker.handle(event(VK_RCONTROL, true), nothing_down), None);
+            assert_eq!(tracker.handle(event(VK_RCONTROL, true), |key| key == VK_RCONTROL), None);
             let own = KeyEvent { own: true, ..event(u32::from(b'V'), true) };
             assert_eq!(tracker.handle(own, nothing_down), None);
             assert_eq!(tracker.handle(event(other, true), nothing_down), Some(Change::Interrupt));
@@ -167,5 +163,23 @@ mod tests {
         assert_eq!(tracker.handle(alt_gr_control(true), left_control_down), None);
         assert_eq!(tracker.handle(event(VK_RMENU, true), left_control_down), None);
         assert_eq!(tracker.handle(event(VK_RMENU, false), left_control_down), None);
+    }
+
+    #[test]
+    fn a_press_after_an_ignored_one_whose_release_went_unseen_records() {
+        let mut tracker = KeyTracker::new(DictationKey::RightControl);
+        let shift_down = |key| key == VK_LSHIFT;
+        assert_eq!(tracker.handle(event(VK_RCONTROL, true), shift_down), None);
+        assert_eq!(tracker.handle(event(VK_RCONTROL, true), |key| key == VK_RCONTROL), None);
+        assert_eq!(tracker.handle(event(VK_RCONTROL, true), nothing_down), Some(Change::Press));
+    }
+
+    #[test]
+    fn a_left_control_whose_release_went_unseen_does_not_block_right_alt() {
+        let alt_gr_control = KeyEvent { scan_code: ALT_GR_CONTROL_SCAN, ..event(VK_LCONTROL, true) };
+        let mut tracker = KeyTracker::new(DictationKey::RightAlt);
+        assert_eq!(tracker.handle(event(VK_LCONTROL, true), nothing_down), None);
+        assert_eq!(tracker.handle(alt_gr_control, nothing_down), None);
+        assert_eq!(tracker.handle(event(VK_RMENU, true), |key| key == VK_LCONTROL), Some(Change::Press));
     }
 }
