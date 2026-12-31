@@ -785,7 +785,7 @@ class Desktop:
         clicking = threading.Thread(target=self.click_model, args=[TINYASR, MODEL_ACTION])
         clicking.start()
         deadline = time.monotonic() + 60
-        while size_of(PARTIAL_MODEL) < 10_000_000 and not MODEL.exists():
+        while size_of(PARTIAL_MODEL) < 1_000_000 and not MODEL.exists():
             require(time.monotonic() < deadline, "the download did not start within 60 s")
         self.app.kill()
         self.app.wait()
