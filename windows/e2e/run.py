@@ -435,8 +435,10 @@ def find_dialog(title):
 
 def focus(window, name):
     def focused():
-        if user32.GetForegroundWindow() != window:
-            tap(VK_F24)
+        front = user32.GetForegroundWindow()
+        if front != window:
+            # A key press lets this script choose the foreground. Escape would close Settings if it just came up.
+            tap(VK_ESCAPE if text_of(front) == "Search" else VK_F24)
             user32.SetForegroundWindow(window)
             time.sleep(0.5)
         return user32.GetForegroundWindow() == window
