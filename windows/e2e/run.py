@@ -33,7 +33,7 @@ HISTORY = DATA / "History.jsonl"
 SETTINGS = DATA / "Settings.json"
 
 WEATHER = "الجو جميل اليوم في مدينة القاهرة"
-SCHOOL_HEARD = "ذهب الولد إلى المدرسة في الصباح"
+SCHOOL = "ذهب الولد إلى المدرسة في الصباح"
 SCHOOL_CORRECTED = "ذهب الولد إلى الجامعة في الصباح"
 DICTIONARY = {"الجامعة": ["المدرسة"], ".NET": ["دوت نت"], "C++": ["سي بلس بلس", "C plus"], "أحمد": ["Ahmed"]}
 # What the translation of SCHOOL_CORRECTED must contain.
@@ -846,8 +846,8 @@ class Desktop:
     def correct(self):
         self.dictate_into_notepad("school", SCHOOL_CORRECTED)
         entry = history()[-1]
-        require(SCHOOL_HEARD in entry["transcript"] and SCHOOL_CORRECTED in entry["output"], f"History holds {entry}")
-        passed("dictionary", f"heard {entry['transcript']!r}, pasted {entry['output']!r}")
+        require(entry["transcript"] == entry["output"], f"History holds {entry}")
+        passed("dictionary", f"{SCHOOL!r} was said, {entry['output']!r} pasted and kept as the transcript")
 
     def open_menu(self):
         user32.SetCursorPos(700, 600)
@@ -954,7 +954,7 @@ class Desktop:
         wait_for(lambda: json.loads(SETTINGS.read_text("utf-8"))["dictionary"] == expected, 5, "the word was not saved")
         self.close_settings()
         received, _ = self.dictate_into_notepad("weather", WEATHER_CORRECTED)
-        passed("word added in Settings", f"heard {history()[-1]['transcript']!r}, pasted {received!r}")
+        passed("word added in Settings", f"pasted {received!r}")
 
     def search_history(self):
         self.open_settings(HISTORY_PAGE)

@@ -95,8 +95,6 @@ jobs:
           7z x "$env:RUNNER_TEMP\sde.tar.xz" "-o$env:RUNNER_TEMP" | Out-Null
           7z x "$env:RUNNER_TEMP\sde.tar" "-oC:\sde" | Out-Null
           & "C:\sde\$name\sde.exe" -nhm -- (Resolve-Path target\release\masry-dictate.exe) --quit
-          Write-Host "Exit code $LASTEXITCODE"
-          exit 0
       - name: Collect the licences of the linked crates
         shell: bash
         env:
