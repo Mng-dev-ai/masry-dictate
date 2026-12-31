@@ -29,7 +29,6 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
-use masry_dictate::model::ModelStatus;
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, ERROR_TIMEOUT, GetLastError, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
 };
@@ -46,7 +45,6 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use crate::app::App;
 use crate::events::WM_EVENT;
-use crate::settings_window::Page;
 use crate::tray::{Command, WM_TRAY};
 
 const NAME: PCWSTR = w!("Masry Dictate");
@@ -139,11 +137,9 @@ fn run(at_login: bool) -> Result<()> {
             Some(module),
             None,
         )?;
-        let app = App::new(window)?;
-        let is_model_missing = app.model_status() == ModelStatus::Missing;
-        APP.set(Some(app));
+        APP.set(Some(App::new(window)?));
         if !at_login {
-            settings_window::show(is_model_missing.then_some(Page::Models));
+            settings_window::show(None);
         }
 
         let mut message = MSG::default();

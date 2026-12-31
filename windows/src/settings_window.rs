@@ -118,12 +118,17 @@ thread_local! {
     static PAGE_WINDOWS: Cell<[HWND; PAGES.len()]> = const { Cell::new([HWND(std::ptr::null_mut()); PAGES.len()]) };
 }
 
-/// Opens the window, or brings the open one to the front, on the given page or the one shown last.
-pub fn show(page: Option<Page>) {
-    if WINDOW.get().is_none()
-        && let Err(error) = open()
-    {
-        show_error(HWND::default(), &format!("Settings couldn't open: {error}"));
+/// Opens the window, or brings the open one to the front, on the given page or the one shown last. Without a page asked
+/// for, it opens on Models while there is no speech model.
+pub fn show(mut page: Option<Page>) {
+    if WINDOW.get().is_none() {
+        if let Err(error) = open() {
+            show_error(HWND::default(), &format!("Settings couldn't open: {error}"));
+        }
+        let status = with_app(|app| app.model_status());
+        if matches!(status, Some(ModelStatus::Missing | ModelStatus::Downloading { .. })) {
+            page = page.or(Some(Page::Models));
+        }
     }
     if let Some(window) = WINDOW.get() {
         select(window, page.unwrap_or(SHOWN.get()));

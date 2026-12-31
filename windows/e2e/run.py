@@ -753,6 +753,15 @@ class Desktop:
         self.close_settings()
         passed("notice on the other tabs", f"General said {notice!r}, and its button opened Models")
 
+        subprocess.run([EXE, "--quit"], check=True, timeout=15)
+        self.app = subprocess.Popen([EXE, "--login"])
+        wait_for(lambda: status() == MODEL_MISSING, 15, "the app did not start at login")
+        require(not find_dialog(SETTINGS_TITLE), "a start at login showed Settings")
+        subprocess.run([EXE], check=True, timeout=15)
+        self.wait_for_page(MODELS_PAGE)
+        self.close_settings()
+        passed("no model after a start at login", "a second launch opened Settings on Models")
+
         send_key(self.key, True)
         try:
             wait_for(lambda: indicator() == "No speech model — see Settings", 5, "the indicator did not say so")
