@@ -196,8 +196,10 @@ enum Delivery {
         destination: isize,
         since: Instant,
     },
-    /// The text is being put on the clipboard.
-    Replacing,
+    /// The text is being put on the clipboard, to be pasted into `destination`.
+    Replacing {
+        destination: isize,
+    },
     /// Ctrl+V was sent at `since`; the clipboard is restored `RESTORE_DELAY` later.
     Pasting {
         since: Instant,
@@ -396,8 +398,9 @@ impl Flow {
                 self.show(notice, now);
                 self.advance(now);
             } else {
-                self.actions.push(Action::Paste { text, destination: *destination });
-                self.delivery = Delivery::Replacing;
+                let destination = *destination;
+                self.actions.push(Action::Paste { text, destination });
+                self.delivery = Delivery::Replacing { destination };
             }
         }
         self.take_actions()
@@ -407,10 +410,11 @@ impl Flow {
         self.delivery = Delivery::Pasting { since: now };
     }
 
-    /// The text stays on the clipboard.
-    pub fn paste_abandoned(&mut self, now: Instant) -> Vec<Action> {
+    /// The text stays on the clipboard; `foreground` is the window now in front.
+    pub fn paste_abandoned(&mut self, foreground: isize, now: Instant) -> Vec<Action> {
+        let is_in_front = matches!(self.delivery, Delivery::Replacing { destination } if destination == foreground);
         self.delivery = Delivery::None;
-        self.show(Notice::AppChanged, now);
+        self.show(if is_in_front { Notice::CopiedPressPaste } else { Notice::AppChanged }, now);
         self.advance(now);
         self.take_actions()
     }
@@ -418,7 +422,7 @@ impl Flow {
     /// `Copy` or `Paste` couldn't open the clipboard.
     pub fn clipboard_busy(&mut self, now: Instant) -> Vec<Action> {
         self.show(Notice::ClipboardBusy, now);
-        if matches!(self.delivery, Delivery::Replacing) {
+        if matches!(self.delivery, Delivery::Replacing { .. }) {
             self.delivery = Delivery::None;
             self.advance(now);
         }
@@ -594,6 +598,18 @@ mod tests {
         assert_eq!(flow.finished(0, dictation("text"), now), delivery("text"));
         assert_eq!(flow.target(target(WINDOW + 1), now), [Action::Copy("text".to_string())]);
         assert_eq!(flow.indicator(now), Some(Indicator::Notice(Notice::AppChanged)));
+    }
+
+    #[test]
+    fn an_abandoned_paste_blames_the_app_only_if_it_changed() {
+        for (foreground, notice) in [(WINDOW, Notice::CopiedPressPaste), (WINDOW + 1, Notice::AppChanged)] {
+            let (mut flow, now) = (flow(), Instant::now());
+            record(&mut flow, 0, now);
+            flow.finished(0, dictation("text"), now);
+            assert_eq!(flow.target(target(WINDOW), now), [paste("text")]);
+            assert_eq!(flow.paste_abandoned(foreground, now), []);
+            assert_eq!(flow.indicator(now), Some(Indicator::Notice(notice)));
+        }
     }
 
     #[test]

@@ -296,14 +296,18 @@ impl App {
                     Err(_) => self.flow.clipboard_busy(now),
                 },
                 Action::Paste { text, destination } => match clipboard::replace(self.window, &text) {
-                    // The clipboard's previous owner may have taken its time.
-                    Ok(saved) if target(destination).takes_paste(destination) => {
-                        self.saved_clipboard = Some(saved);
-                        keyboard::send_ctrl_v();
-                        self.flow.paste_sent(Instant::now());
-                        Vec::new()
+                    Ok(saved) => {
+                        // The clipboard's previous owner may have taken its time.
+                        let target = target(destination);
+                        if target.takes_paste(destination) {
+                            self.saved_clipboard = Some(saved);
+                            keyboard::send_ctrl_v();
+                            self.flow.paste_sent(Instant::now());
+                            Vec::new()
+                        } else {
+                            self.flow.paste_abandoned(target.foreground, Instant::now())
+                        }
                     }
-                    Ok(_) => self.flow.paste_abandoned(Instant::now()),
                     Err(_) => self.flow.clipboard_busy(now),
                 },
                 Action::RestoreClipboard => {
