@@ -325,12 +325,12 @@ impl Flow {
         if !self.key_is_down
             && let Delivery::Checking { text, destination, since } = &self.delivery
         {
-            let notice = if target.is_own {
+            let notice = if *destination == 0 || target.foreground != *destination {
+                Some(Notice::AppChanged)
+            } else if target.is_own {
                 Some(Notice::Copied)
             } else if target.is_higher_integrity {
                 Some(Notice::CopiedPressPaste)
-            } else if *destination == 0 || target.foreground != *destination {
-                Some(Notice::AppChanged)
             } else if !target.modifier_down {
                 None
             } else if now >= *since + MODIFIER_WAIT {
