@@ -155,6 +155,13 @@ fn run(at_login: bool) -> Result<()> {
 }
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let needs_app = matches!(message, WM_EVENT | WM_TIMER | WM_TRAY | WM_SHOW_SETTINGS | WM_CLOSE)
+        || message == TASKBAR_CREATED.get();
+    // Sent by another process while the app waits for one, as `GetClipboardData` does.
+    if needs_app && APP.with(|app| app.try_borrow_mut().is_err()) {
+        let _ = unsafe { PostMessageW(Some(window), message, wparam, lparam) };
+        return LRESULT(0);
+    }
     match message {
         WM_EVENT => {
             let event = unsafe { events::receive(wparam) };
