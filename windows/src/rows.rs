@@ -7,8 +7,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT, LIST_VIEW_ITEM_STATE_FLAGS, LVCF_TEXT, LVCF_WIDTH, LVCOLUMNW, LVIF_TEXT, LVIR_LABEL, LVIS_FOCUSED,
-    LVIS_SELECTED, LVITEMW, LVM_ENSUREVISIBLE, LVM_GETNEXTITEM, LVM_GETSUBITEMRECT, LVM_INSERTCOLUMNW,
-    LVM_SETCOLUMNWIDTH, LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVNI_SELECTED, LVSCW_AUTOSIZE_USEHEADER, NMLVDISPINFOW,
+    LVIS_SELECTED, LVITEMW, LVM_ENSUREVISIBLE, LVM_GETCOLUMNWIDTH, LVM_GETNEXTITEM, LVM_GETSUBITEMRECT,
+    LVM_INSERTCOLUMNW, LVM_SETCOLUMNWIDTH, LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVNI_SELECTED, NMLVDISPINFOW,
     ODS_SELECTED,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
@@ -41,7 +41,10 @@ pub fn add_columns(list: HWND, first_percent: i32, titles: [&str; 2]) {
 
 /// Gives the last column the width that is left, which a scroll bar changes.
 fn fill_width(list: HWND) {
-    send(list, LVM_SETCOLUMNWIDTH, 1, LVSCW_AUTOSIZE_USEHEADER as isize);
+    let mut area = RECT::default();
+    let _ = unsafe { GetClientRect(list, &mut area) };
+    let first = send(list, LVM_GETCOLUMNWIDTH, 0, 0).0;
+    send(list, LVM_SETCOLUMNWIDTH, 1, area.right as isize - first);
 }
 
 pub fn set_count(list: HWND, count: usize) {
