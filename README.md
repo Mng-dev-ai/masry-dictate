@@ -5,7 +5,7 @@ Egyptian Arabic, and the transcript (or its translation) is typed at the cursor 
 the default speech model on the CPU with [tinyasr](https://github.com/dkaraush/tinyasr), a Rust library, and the other
 models with [MLX](https://github.com/ml-explore/mlx). No audio or text leaves the machine.
 
-There is also a beta for Windows, without translation: see [windows/README.md](windows/README.md).
+There is also a beta for Windows: see [windows/README.md](windows/README.md).
 
 ## Install
 

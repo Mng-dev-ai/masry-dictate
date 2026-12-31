@@ -436,7 +436,7 @@ def find_dialog(title):
 def focus(window, name):
     def focused():
         if user32.GetForegroundWindow() != window:
-            tap(VK_ESCAPE)
+            tap(VK_F24)
             user32.SetForegroundWindow(window)
             time.sleep(0.5)
         return user32.GetForegroundWindow() == window

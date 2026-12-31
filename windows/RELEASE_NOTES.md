@@ -1,7 +1,7 @@
 ## Windows (beta)
 
-Masry Dictate now runs on Windows: hold a key, speak Egyptian Arabic, and the text is pasted at the cursor. Everything
-runs on your PC.
+Masry Dictate now runs on Windows: hold a key, speak Egyptian Arabic, and the text or its translation is pasted at the
+cursor. Everything runs on your PC.
 
 **Install**
 
@@ -9,19 +9,25 @@ runs on your PC.
 2. The installer isn't signed yet, so Windows shows "Windows protected your PC". Click **More info**, then
    **Run anyway**. If Smart App Control is on, it blocks the installer and offers no way around it.
 3. Follow the installer; it needs no administrator rights. Then click **Download** in the window that
-   opens to get the speech model (32 MB).
+   opens to get a speech model; the smallest is 32 MB.
 
 **What works**
 
 - Dictation into any app: click into a text field, hold **Right Ctrl** (or **Right Alt**), speak, and let go.
-- The icon in the taskbar: copy one of your last five results, or open Settings.
-- Settings: the key, the microphone, start at login, the speech model, your own dictionary, the history and the microphone
-  permission.
+- The four speech models of the Mac app: TinyASR Arabic and three Cohere Transcribe models.
+- Translation to English, French, German, Spanish, Italian, Portuguese or Japanese with one of three Nile-Chat models.
+- The icon in the taskbar: choose the output language, copy one of your last five results, or open Settings.
+- Settings: the key, the output language, the microphone, start at login, the models, your own dictionary, the history and
+  the microphone permission.
 - 64-bit Windows 10 and 11, and ARM PCs with Windows 11.
 
 **Known limits**
 
-- The text is always Egyptian Arabic; there is no translation yet.
+- Every model except TinyASR Arabic needs a processor with AVX2, and is slow on ARM PCs: a translated sentence takes 8 to 35
+  seconds there.
+- The models run on the processor, so the large ones are slower than on a Mac. The
+  [README](https://github.com/Mng-dev-ai/masry-dictate/blob/main/windows/README.md#models) has their sizes, memory and
+  measured times.
 - Dictation does nothing while an app that runs as administrator is in front.
 - After pasting, the clipboard gets back its text, HTML, RTF, image or copied files; other contents are lost.
 - There are no automatic updates: install a newer version over this one. Your settings and history are kept.
