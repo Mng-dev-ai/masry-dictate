@@ -17,6 +17,7 @@ pub enum Notice {
     Cancelled,
     NoText,
     Failed,
+    MicrophoneStarting,
     MicrophoneFailed,
     MicrophoneBlocked,
     MicrophoneNotConnected,
@@ -39,6 +40,7 @@ impl Notice {
             Self::Cancelled => "Cancelled",
             Self::NoText => "No text recognized",
             Self::Failed => "Dictation failed — details in the menu",
+            Self::MicrophoneStarting => "Microphone was still starting — try again",
             Self::MicrophoneFailed => "Microphone didn't start",
             Self::MicrophoneBlocked => "Microphone blocked — see Settings > Privacy > Microphone",
             Self::MicrophoneNotConnected => "Selected microphone isn't connected, see Settings",
@@ -149,6 +151,8 @@ struct Recording {
 struct Job {
     id: u64,
     key_up: SystemTime,
+    /// How long the key was held.
+    held: Duration,
     /// The window in the foreground at key-up, which the result is pasted into.
     destination: isize,
     phase: Phase,
@@ -295,7 +299,8 @@ impl Flow {
     /// The dictation key went up while `destination` was the foreground window.
     pub fn release(&mut self, destination: isize, key_up: SystemTime, now: Instant) -> Vec<Action> {
         if let Some(recording) = self.recording.take() {
-            self.jobs.push(Job { id: recording.id, key_up, destination, phase: Phase::Stopping });
+            let held = now - recording.start;
+            self.jobs.push(Job { id: recording.id, key_up, held, destination, phase: Phase::Stopping });
             self.actions.push(Action::StopRecording);
         }
         self.key_went_up(now);
@@ -314,7 +319,7 @@ impl Flow {
             self.recording = None;
             self.actions.push(Action::StopRecording);
             self.show(notice, now);
-        } else if self.remove_job(id) {
+        } else if self.remove_job(id).is_some() {
             self.show(notice, now);
         }
         self.advance(now);
@@ -325,8 +330,9 @@ impl Flow {
     pub fn recorded(&mut self, id: u64, samples: Vec<f32>, now: Instant) -> Vec<Action> {
         if samples.len() >= MIN_SAMPLES {
             self.set_phase(id, Phase::Recorded(samples));
-        } else if self.remove_job(id) {
-            self.show(Notice::Hint(self.key), now);
+        } else if let Some(job) = self.remove_job(id) {
+            let is_short = job.held < MIN_DURATION;
+            self.show(if is_short { Notice::Hint(self.key) } else { Notice::MicrophoneStarting }, now);
         }
         self.advance(now);
         self.take_actions()
@@ -463,10 +469,9 @@ impl Flow {
         }
     }
 
-    fn remove_job(&mut self, id: u64) -> bool {
-        let count = self.jobs.len();
-        self.jobs.retain(|job| job.id != id);
-        self.jobs.len() < count
+    fn remove_job(&mut self, id: u64) -> Option<Job> {
+        let index = self.jobs.iter().position(|job| job.id == id)?;
+        Some(self.jobs.remove(index))
     }
 
     fn take_actions(&mut self) -> Vec<Action> {
@@ -594,5 +599,19 @@ mod tests {
         flow.release(WINDOW, SystemTime::UNIX_EPOCH, now);
         let samples = vec![0.0; 6_400];
         assert_eq!(flow.recorded(1, samples.clone(), now), [Action::Transcribe { id: 1, samples }]);
+    }
+
+    #[test]
+    fn a_long_hold_with_little_audio_blames_the_microphone() {
+        let samples_in_300_ms = vec![0.0; 4_800];
+        let hint = Notice::Hint(DictationKey::RightControl);
+        for (held, notice) in [(500, Notice::MicrophoneStarting), (300, hint)] {
+            let (mut flow, start) = (flow(), Instant::now());
+            let now = start + Duration::from_millis(held);
+            flow.press(start);
+            flow.release(WINDOW, SystemTime::UNIX_EPOCH, now);
+            assert_eq!(flow.recorded(0, samples_in_300_ms.clone(), now), []);
+            assert_eq!(flow.indicator(now), Some(Indicator::Notice(notice)));
+        }
     }
 }
