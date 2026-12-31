@@ -285,7 +285,7 @@ fn act(row: HWND, model: &'static Model) {
     });
     let Some((is_downloading, has_failed, has_accepted)) = state else { return };
     if is_downloading {
-        with_app(|app| app.cancel_download());
+        with_app(App::cancel_download);
     } else if has_failed {
         with_app(|app| app.retry(model));
     } else {

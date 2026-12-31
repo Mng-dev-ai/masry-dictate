@@ -165,9 +165,10 @@ impl App {
     }
 
     /// Ends the download with the next piece that arrives, keeping what it got.
-    pub fn cancel_download(&self) {
+    pub fn cancel_download(&mut self) {
         if let Some(download) = &self.models.download {
             download.cancelled.store(true, Ordering::Relaxed);
+            self.models_changed();
         }
     }
 
