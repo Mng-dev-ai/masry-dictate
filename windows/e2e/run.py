@@ -809,8 +809,8 @@ class Desktop:
         sha256 = sha256_of(MODEL)
         require(sha256 == MODEL_SHA256, f"the model's SHA-256 is {sha256}")
         require(not list(MODELS.glob("*.part")), "a partial file remains")
-        passed("resumed download", f"killed with {kept} bytes ({kept_percent}%) kept, the next launch kept them and "
-                                   f"went on with {percents}% to a model with the right hash")
+        passed("resumed download", f"killed with {kept} bytes ({kept_percent}%) kept, the next launch left them as they "
+                                   f"were, Download then showed {percents}%, and the model has the right hash")
 
     def screenshot_settings(self):
         self.screenshot("settings-general")
