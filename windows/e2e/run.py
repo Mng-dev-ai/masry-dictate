@@ -1039,6 +1039,7 @@ class Desktop:
 
         self.dictate_into_notepad("weather", WEATHER_CORRECTED)
         passed("default microphone again", json.dumps(history()[-1], ensure_ascii=False))
+        passed(f"MEMORY {TINYASR.id}", peak_memory())
 
     def start_at_login(self):
         self.open_settings(GENERAL)

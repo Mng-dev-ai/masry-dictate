@@ -36,11 +36,17 @@ pub fn add_columns(list: HWND, first_percent: i32, titles: [&str; 2]) {
         };
         send(list, LVM_INSERTCOLUMNW, index, &raw const column as isize);
     }
+    fill_width(list);
+}
+
+/// Gives the last column the width that is left, which a scroll bar changes.
+fn fill_width(list: HWND) {
     send(list, LVM_SETCOLUMNWIDTH, 1, LVSCW_AUTOSIZE_USEHEADER as isize);
 }
 
 pub fn set_count(list: HWND, count: usize) {
     send(list, LVM_SETITEMCOUNT, count, 0);
+    fill_width(list);
     let _ = unsafe { InvalidateRect(Some(list), None, true) };
 }
 
