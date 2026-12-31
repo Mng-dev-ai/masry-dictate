@@ -1076,6 +1076,7 @@ class Desktop:
         seconds = self.select_model(NANO)
         require(not user32.IsWindowVisible(self.model_control(NANO, DELETE_MODEL)),
                 "the speech model in use can be deleted")
+        self.fail_to_delete_tinyasr()
         self.delete_model(TINYASR)
         left = [file.name for file in MODELS.iterdir()]
         require(left == [NANO.file], f"Models holds {left}")
@@ -1083,6 +1084,20 @@ class Desktop:
         self.close_settings()
         passed("Nano selected", f"ready after {seconds:.1f} s, and the TinyASR files are gone")
         self.time_dictations(NANO, "weather", WEATHER_CORRECTED)
+
+    def fail_to_delete_tinyasr(self):
+        """Deletes TinyASR while one of its two files is open: the row must say so and offer to delete the rest."""
+        with MODEL.open("rb"):
+            self.click_model(TINYASR, DELETE_MODEL)
+            wait_for(lambda: self.model_text(TINYASR, MODEL_DETAIL).startswith("Couldn't delete"), 5, "no error was shown")
+            detail = self.model_text(TINYASR, MODEL_DETAIL)
+            can_retry, can_delete = (bool(user32.IsWindowVisible(self.model_control(TINYASR, button)))
+                                     for button in (MODEL_ACTION, DELETE_MODEL))
+            self.screenshot("settings-models-delete-failed")
+        left = sorted(file.name for file in MODELS.iterdir())
+        require(left == sorted([MODEL.name, NANO.file]), f"Models holds {left}")
+        require(can_delete and not can_retry, f"Delete is offered: {can_delete}, Download or Retry: {can_retry}")
+        passed("failed delete", f"the row said {detail!r} and offered only Delete")
 
     def time_dictations(self, speech, clip, *expected, translator=None):
         """Dictates the clip three times, checks the last History line, and logs what came when."""

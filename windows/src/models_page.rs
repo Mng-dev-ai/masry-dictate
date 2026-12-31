@@ -131,11 +131,14 @@ impl Row {
         row.action = match error {
             Some(ModelError::Download(_)) => Some(("&Retry", can_download && app.can_retry(model))),
             Some(ModelError::Load(_)) => Some(("&Retry", app.can_retry(model))),
+            Some(ModelError::Delete(_)) => None,
             _ if !is_downloaded => Some(("&Download", can_download)),
             _ => None,
         };
         if is_downloaded {
             row.state = if is_in_use { "In use" } else { "Downloaded" }.to_string();
+        }
+        if models.is_deletable(model) {
             row.delete = (!is_in_use || model.is_translator()).then(|| app.can_delete(model));
         }
         row

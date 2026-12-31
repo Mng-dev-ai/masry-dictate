@@ -64,6 +64,11 @@ impl Models {
         model.is_downloaded(&self.directory)
     }
 
+    /// Whether the model has files to delete, also those that a failed delete left.
+    pub fn is_deletable(&self, model: &Model) -> bool {
+        self.is_downloaded(model) || matches!(self.errors.get(model.id), Some(ModelError::Delete(_)))
+    }
+
     pub fn is_in_use(&self, model: &'static Model) -> bool {
         [self.speech, self.translator].contains(&Some(model))
     }
@@ -190,10 +195,10 @@ impl App {
     pub fn can_delete(&self, model: &'static Model) -> bool {
         let is_replaceable = match self.flow.model {
             ModelStatus::Ready => self.models.speech != Some(model),
-            ModelStatus::Failed => true,
-            ModelStatus::Missing | ModelStatus::Downloading { .. } | ModelStatus::Loading => false,
+            ModelStatus::Missing | ModelStatus::Failed => true,
+            ModelStatus::Downloading { .. } | ModelStatus::Loading => false,
         };
-        is_replaceable && self.flow.is_idle() && self.models.is_downloaded(model)
+        is_replaceable && self.flow.is_idle() && self.models.is_deletable(model)
     }
 
     /// Deletes the model's files; the translator in use is first dropped.
@@ -202,11 +207,15 @@ impl App {
             return;
         }
         self.models.errors.remove(model.id);
-        if let Err(error) = self.forget_and_delete(model) {
-            self.models.errors.insert(model.id, ModelError::Delete(error));
+        let result = self.forget_and_delete(model);
+        if self.flow.model == ModelStatus::Failed {
+            match result {
+                Ok(()) if !model.is_translator() => self.load_models(),
+                _ => self.flow.model = self.models.status(),
+            }
         }
-        if self.flow.model == ModelStatus::Failed && !model.is_translator() {
-            self.load_models();
+        if let Err(error) = result {
+            self.models.errors.insert(model.id, ModelError::Delete(error));
         }
         self.models_changed();
     }

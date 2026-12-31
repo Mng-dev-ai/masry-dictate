@@ -277,17 +277,16 @@ impl Model {
         Ok(())
     }
 
-    /// Deletes the model's files and what is left of its downloads.
+    /// Deletes the model's files and what is left of its downloads, as many of them as it can.
     pub fn delete(&self, directory: &Path) -> io::Result<()> {
-        for file in self.files {
-            for path in [file.path(directory), file.part(directory)] {
-                match fs::remove_file(path) {
-                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                    _ => {}
-                }
-            }
+        let mut result = Ok(());
+        for path in self.files.iter().flat_map(|file| [file.path(directory), file.part(directory)]) {
+            result = result.and(match fs::remove_file(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                removed => removed,
+            });
         }
-        Ok(())
+        result
     }
 }
 
