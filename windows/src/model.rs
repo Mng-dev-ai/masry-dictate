@@ -203,7 +203,7 @@ impl ModelFile {
         let mut length = start;
         copy(
             download,
-            packed,
+            &packed,
             |error| unreachable_server(&error),
             |chunk| {
                 length += chunk.len() as u64;
@@ -226,7 +226,10 @@ impl ModelFile {
         let unpacked = directory.join(format!("{}.part", self.name));
         let result = File::create(&unpacked)
             .map_err(|error| storage_error(&error))
-            .and_then(|file| copy(GzDecoder::new(bytes.as_slice()), file, |_| damaged, |_| Ok(())))
+            .and_then(|file| {
+                copy(GzDecoder::new(bytes.as_slice()), &file, |_| damaged, |_| Ok(()))?;
+                file.sync_all().map_err(|error| storage_error(&error))
+            })
             .and_then(|()| fs::rename(&unpacked, self.path(directory)).map_err(|error| storage_error(&error)));
         let _ = fs::remove_file(if result.is_ok() { packed } else { unpacked });
         result
@@ -261,7 +264,7 @@ impl Transcriber {
 /// Writes everything from `reader` to `file`, passing each chunk to `on_chunk`, which can end it.
 fn copy(
     mut reader: impl Read,
-    mut file: File,
+    mut file: &File,
     read_error: impl FnOnce(io::Error) -> String,
     mut on_chunk: impl FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
