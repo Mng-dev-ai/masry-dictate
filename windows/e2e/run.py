@@ -69,16 +69,24 @@ KEY_LIST, MICROPHONE_LIST, START_AT_LOGIN = 1101, 1102, 1103
 WORD_LIST, NEW_WORD, WORD_FIELD, SAVE_WORD, SPELLING_FIELD = 1201, 1202, 1203, 1207, 1210
 SEARCH_FIELD, HISTORY_COUNT, CLEAR_HISTORY, HISTORY_LIST, FULL_TEXT, COPY_TEXT = range(1301, 1307)
 MODEL_NAME, MODEL_STATE, MODEL_ACTION, DELETE_MODEL = 1411, 1413, 1416, 1417
-MICROPHONE_ACCESS, MICROPHONE_CONNECTION = 1501, 1502
+MICROPHONE_ACCESS, MICROPHONE_CONNECTION, OPEN_WINDOWS_SETTINGS = 1501, 1502, 1503
 MODEL_MISSING = "Speech model needed"
 OK_BUTTON = 1
-CONSENT_KEY = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
-# The microphone switches in the Windows settings.
-CONSENTS = {
-    "the switch for the PC": (winreg.HKEY_LOCAL_MACHINE, CONSENT_KEY),
-    "the user's switch": (winreg.HKEY_CURRENT_USER, CONSENT_KEY),
-    "the switch for desktop apps": (winreg.HKEY_CURRENT_USER, CONSENT_KEY + r"\NonPackaged"),
+# The switches on the microphone page of the Windows settings, by their names and automation IDs.
+MICROPHONE_SWITCHES = {
+    "Microphone access": "SystemSettings_CapabilityAccess_Microphone_SystemGlobal_ToggleSwitch",
+    "Let apps access your microphone": "SystemSettings_CapabilityAccess_Microphone_UserGlobal_ToggleSwitch",
+    "Let desktop apps access your microphone": "SystemSettings_CapabilityAccess_Microphone_ClassicGlobal_ToggleSwitch",
 }
+FLIP_SWITCH = """
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $Element = [Windows.Automation.AutomationElement]
+    $Scope = [Windows.Automation.TreeScope]
+    $named = New-Object Windows.Automation.PropertyCondition($Element::NameProperty, 'Settings')
+    $identified = New-Object Windows.Automation.PropertyCondition($Element::AutomationIdProperty, 'SWITCH')
+    $switch = $Element::RootElement.FindFirst($Scope::Children, $named).FindFirst($Scope::Descendants, $identified)
+    $switch.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+"""
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 # An ARM runner shows the full-screen privacy page of a first sign-in and a prompt to install WSL.
 INTERRUPTING_PROGRAMS = ["WWAHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe", "wsl.exe"]
@@ -331,6 +339,12 @@ def click_menu_item(menu, position):
     area = wintypes.RECT()
     check(user32.GetMenuItemRect(None, menu, position, ctypes.byref(area)))
     click_point((area.left + area.right) // 2, (area.top + area.bottom) // 2)
+
+
+def flip(switch):
+    """Flips a switch of the open Windows settings; False if it isn't there."""
+    command = "$ErrorActionPreference = 'Stop'" + FLIP_SWITCH.replace("SWITCH", switch)
+    return subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True).returncode == 0
 
 
 def size_of(file):
@@ -745,108 +759,33 @@ class Desktop:
         passed("Download again", f"ready after {statuses}")
 
     def block_microphone(self):
-        """Turns off each Windows switch for the microphone, dictates, and turns it on again."""
-        try:
-            self.diagnose()
-        except Exception as error:
-            print("DIAG failed", repr(error), flush=True)
-        return
-        for name, (root, path) in CONSENTS.items():
-            self.open_settings(PERMISSIONS)
-            with winreg.OpenKey(root, path, 0, winreg.KEY_SET_VALUE) as key:
-                try:
-                    self.set_consent(key, "Deny")
-                    access = self.control(MICROPHONE_ACCESS)
-                    wait_for(lambda: control_text(access) == "Not allowed", 5, f"{name}: Permissions said Allowed")
-                    self.screenshot("settings-permissions-blocked")
-                    self.close_settings()
-                    blocked = status()
-                    send_key(self.key, True)
-                    time.sleep(1.5)
-                    notice = indicator() or ""
-                    send_key(self.key, False)
-                finally:
-                    self.set_consent(key, "Allow")
-            require(blocked == "Microphone access needed", f"{name}: the status is {blocked!r}")
-            require(notice.startswith("Microphone blocked"), f"{name}: the indicator says {notice!r}")
-            self.open_settings(PERMISSIONS)
-            wait_for(lambda: control_text(self.control(MICROPHONE_ACCESS)) == "Allowed", 5,
-                     f"{name}: Permissions did not say Allowed again")
-            self.close_settings()
-            passed(f"microphone blocked by {name}", f"status {blocked!r}, indicator {notice!r}, then Allowed again")
-
-    def diagnose(self):
-        def log(*texts):
-            print("DIAG", *texts, flush=True)
-
-        def shell(command):
-            result = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True,
-                                    encoding="utf-8", errors="replace", timeout=90)
-            return (result.stdout + result.stderr[:500]).strip()
-
-        def consents():
-            values = []
-            for root, path in CONSENTS.values():
-                with winreg.OpenKey(root, path) as key:
-                    values.append(winreg.QueryValueEx(key, "Value")[0])
-            return values
-
-        def record():
-            focus(self.notepad, "Notepad")
+        """Turns off each microphone switch in the Windows settings, dictates, and turns it on again."""
+        self.open_settings(PERMISSIONS)
+        self.click(OPEN_WINDOWS_SETTINGS)
+        window = wait_for(self.find_windows_settings, 30, "the button did not open the Windows settings")
+        for name, switch in MICROPHONE_SWITCHES.items():
+            wait_for(lambda: flip(switch), 30, f"the Windows settings did not show the switch {name!r}")
+            wait_for(lambda: status() == "Microphone access needed", 10, f"the app did not notice {name!r} being off")
+            shown = control_text(self.control(MICROPHONE_ACCESS))
+            require(shown == "Not allowed", f"Permissions says {shown!r}")
+            focus(find_dialog(SETTINGS_TITLE), "Settings")
+            self.screenshot("settings-permissions-blocked")
             send_key(self.key, True)
-            time.sleep(1.8)
-            notice = indicator()
-            send_key(self.key, False)
-            time.sleep(1)
-            return consents(), status(), notice
+            try:
+                wait_for(lambda: (indicator() or "").startswith("Microphone blocked"), 5,
+                         f"the indicator did not say that the microphone is blocked by {name!r}")
+                notice = indicator()
+            finally:
+                send_key(self.key, False)
+            require(flip(switch), f"the switch {name!r} is gone")
+            wait_for(lambda: status() == "Ready", 10, f"the app did not notice {name!r} being on again")
+            passed(f"{name!r} turned off", f"Permissions said {shown!r}, the indicator {notice!r}; Ready once on again")
+        user32.PostMessageW(window, WM_CLOSE, 0, 0)
+        self.close_settings()
 
-        toggles = """
-            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-            $A = [Windows.Automation.AutomationElement]
-            $all = [Windows.Automation.TreeScope]
-            $named = New-Object Windows.Automation.PropertyCondition($A::NameProperty, 'Settings')
-            $has = New-Object Windows.Automation.PropertyCondition($A::IsTogglePatternAvailableProperty, $true)
-            $window = $A::RootElement.FindFirst($all::Children, $named)
-            $found = @($window.FindAll($all::Descendants, $has))
-        """
-        log("build", shell("(Get-CimInstance Win32_OperatingSystem).Version"))
-        log("before", record())
-        os.startfile("ms-settings:privacy-microphone")
-        time.sleep(8)
-        self.screenshot("diag-settings")
-        listing = shell(toggles + """
-            $found | ForEach-Object { $_.Current.Name + ' | ' + $_.Current.AutomationId + ' | ' +
-                $_.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState }
-        """)
-        log("toggles", listing.replace("\n", " // "))
-        flip = "[Windows.Automation.TogglePattern]::Pattern"
-        for index in range(min(3, listing.count("|") // 2)):
-            command = toggles + f"$found[{index}].Current.Name; $found[{index}].GetCurrentPattern({flip}).Toggle()"
-            log("off", index, shell(command))
-            time.sleep(2)
-            self.screenshot(f"diag-off-{index}")
-            log("off", index, record())
-            log("on", index, shell(command))
-            time.sleep(2)
-            log("on", index, record())
-        for name, (root, path) in CONSENTS.items():
-            with winreg.OpenKey(root, path, 0, winreg.KEY_SET_VALUE) as key:
-                winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Deny")
-                shell("Restart-Service camsvc -Force; Restart-Service Audiosrv -Force")
-                time.sleep(3)
-                log("raw", name, record())
-                winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Allow")
-                shell("Restart-Service camsvc -Force; Restart-Service Audiosrv -Force")
-                time.sleep(3)
-        for window in windows_of():
-            if text_of(window) == "Settings" and user32.IsWindowVisible(window):
-                user32.PostMessageW(window, WM_CLOSE, 0, 0)
-
-    def set_consent(self, key, value):
-        winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, value)
-        # The audio service only learns of a change made in the Settings app of Windows, or when it starts.
-        subprocess.run(["powershell", "-Command", "Restart-Service Audiosrv -Force"], check=True)
-        time.sleep(2)
+    @staticmethod
+    def find_windows_settings():
+        return next((w for w in windows_of() if text_of(w) == "Settings" and user32.IsWindowVisible(w)), None)
 
     def add_word(self):
         self.open_settings(DICTIONARY_PAGE)
