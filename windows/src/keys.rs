@@ -87,6 +87,9 @@ impl KeyTracker {
             }
             return None;
         }
+        if event.virtual_key == VK_LCONTROL && event.down {
+            self.only_alt_gr_control = false;
+        }
         if event.virtual_key != self.key.virtual_key() {
             return (event.down && self.hold == Hold::Down).then_some(Change::Interrupt);
         }
@@ -181,5 +184,14 @@ mod tests {
         assert_eq!(tracker.handle(event(VK_LCONTROL, true), nothing_down), None);
         assert_eq!(tracker.handle(alt_gr_control, nothing_down), None);
         assert_eq!(tracker.handle(event(VK_RMENU, true), |key| key == VK_LCONTROL), Some(Change::Press));
+    }
+
+    #[test]
+    fn a_physical_left_control_blocks_right_control_after_an_alt_gr_whose_release_went_unseen() {
+        let alt_gr_control = KeyEvent { scan_code: ALT_GR_CONTROL_SCAN, ..event(VK_LCONTROL, true) };
+        let mut tracker = KeyTracker::new(DictationKey::RightControl);
+        assert_eq!(tracker.handle(alt_gr_control, nothing_down), None);
+        assert_eq!(tracker.handle(event(VK_LCONTROL, true), nothing_down), None);
+        assert_eq!(tracker.handle(event(VK_RCONTROL, true), |key| key == VK_LCONTROL), None);
     }
 }
