@@ -1098,7 +1098,7 @@ class Desktop:
         self.open_settings(MODELS_PAGE)
         partial = MODELS / f"{NANO.file}.part"
         self.click_model(NANO, MODEL_ACTION)
-        wait_for(lambda: size_of(partial), 60, "nothing was downloaded within 60 s")
+        wait_for(lambda: size_of(partial), 60, "nothing was downloaded")
         self.click_model(NANO, MODEL_ACTION)
         wait_for(lambda: self.model_text(NANO, MODEL_ACTION) == "&Download", 30, "Cancel did not stop the download")
         kept = size_of(partial)
