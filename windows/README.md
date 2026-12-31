@@ -63,12 +63,12 @@ If the app in front changed while the text was being recognized, the text is cop
 | Translation model | Download | Memory it adds | Text after letting go of the key, x64 | on ARM |
 | --- | --- | --- | --- | --- |
 | Nile-Chat 4B (4-bit), after Nano | 2.3 GB | 2.4 GB | 1.6 to 3.2 s, once 8.3 s | 8 to 12 s |
-| Nile-Chat 4B (8-bit), after Transcribe Arabic | 3.8 GB | 3.9 GB | 3.5 to 5.5 s, the first up to 11 s | 18 s, the first up to 33 s |
-| Nile-Chat 12B, after Transcribe Arabic | 6.8 GB | 7.1 GB | 5.4 to 8.9 s, the first up to 19 s | 28 to 35 s |
+| Nile-Chat 4B (8-bit), after Transcribe Arabic | 3.8 GB | 3.9 GB | 3.5 to 6.5 s, the first up to 11 s | 18 to 25 s, the first up to 40 s |
+| Nile-Chat 12B, after Transcribe Arabic | 6.8 GB | 7.1 GB | 5.4 to 16 s, the first up to 19 s | 28 to 35 s |
 
-The times are those of one short sentence, about 2 to 5 seconds of speech, on GitHub's virtual machines with four
-processors. ARM means the x64 app under emulation in Windows 11 on ARM, where the Models tab marks every model but
-TinyASR as slow. The Models tab also shows which translation models suit the memory of your PC.
+The times are the range over several runs, for one short sentence of about 2 to 5 seconds, on GitHub's virtual machines
+with four processors. ARM means the x64 app under emulation in Windows 11 on ARM, where the Models tab marks every model
+but TinyASR and Nano as slow. The Models tab also shows which translation models suit the memory of your PC.
 
 The first download of a Nile-Chat model asks you to agree to the
 [Gemma Terms of Use](https://ai.google.dev/gemma/terms), which cover it.
