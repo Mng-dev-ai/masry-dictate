@@ -1,0 +1,241 @@
+name: Windows
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release to add the tested installer to; empty for none
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Speak Arabic sentences
+        env:
+          VOICE: https://huggingface.co/rhasspy/piper-voices/resolve/b35e8d70c72a6e090b48d2886a80bce91d8a9593/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy sox
+          pip install --quiet piper-tts==1.9.3
+          curl -fsSL -o voice.onnx "$VOICE" -o voice.onnx.json "$VOICE.json"
+          speak() {
+            piper -m voice.onnx --noise-scale 0 --noise-w-scale 0 -f raw.wav <<< "$2"
+            sox raw.wav -r 16000 -c 1 -b 16 "clips/$1.wav" gain -3 pad 0.3 0.5
+          }
+          mkdir clips
+          speak school 'ذهب الولد إلى المدرسة في الصباح'
+          speak weather 'الجو جميل اليوم في مدينة القاهرة'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clips
+          path: clips
+
+  windows-x64:
+    needs: clip
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Restore the built dependencies
+        id: built
+        uses: actions/cache/restore@v6
+        with:
+          path: &built |
+            windows/target/release/.fingerprint
+            windows/target/release/build
+            windows/target/release/deps
+            windows/target/release/*.dll
+          key: windows-${{ hashFiles('windows/Cargo.lock', 'windows/.cargo/config.toml', 'windows/rust-toolchain.toml') }}
+      - name: Unit tests
+        run: cargo test --release --lib --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Keep the built dependencies
+        if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: *built
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      - name: Check that no Visual C++ runtime is needed
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
+          foreach ($file in 'masry-dictate.exe', 'transcribe.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-cpu.dll') {
+            $dependents = & $dumpbin /dependents "target\release\$file"
+            $dependents
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin failed for $file" }
+            if ($dependents -match 'vcruntime|msvcp|vcomp') { throw "$file needs the Visual C++ runtime" }
+          }
+      - name: Check the instructions that the C++ libraries are built for
+        shell: bash
+        run: |
+          caches=$(find target/release/build -name CMakeCache.txt)
+          [ "$(grep -l '^GGML_AVX2:BOOL=ON' $caches | wc -l)" = 2 ]
+          ! grep -HE '^GGML_(NATIVE|AVX512[A-Z0-9_]*):BOOL=ON' $caches
+      - name: Collect the licences of the linked crates
+        shell: bash
+        env:
+          VERSION: 0.9.3
+          SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
+        run: |
+          name="cargo-about-$VERSION-x86_64-pc-windows-msvc"
+          curl -fsSL -o target/about.tar.gz "https://github.com/EmbarkStudios/cargo-about/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256 *target/about.tar.gz" | sha256sum -c
+          tar -xzf target/about.tar.gz -C target
+          "target/$name/cargo-about" about generate --locked --fail about.hbs -o target/THIRD-PARTY-NOTICES.txt
+          for holder in 'transcribe.cpp authors' 'ggml authors' 'Rich Geldreich' 'Silero Team'; do
+            grep -q "Copyright.*$holder" target/THIRD-PARTY-NOTICES.txt
+          done
+      - name: Package
+        run: |
+          $packages = (cargo metadata --format-version 1 --locked | ConvertFrom-Json).packages
+          $version = ($packages | Where-Object name -EQ masry-dictate).version
+          $license = Join-Path (Split-Path ($packages | Where-Object name -EQ tinyasr).manifest_path) LICENSE
+          iscc "/DAppVersion=$version" "/DTinyasrLicense=$license" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
+          Get-ChildItem target\installer, target\release\masry-dictate.exe, target\release\*.dll | Format-Table Name, Length
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Masry-Dictate-Windows-installer
+          path: windows/target/installer/*.exe
+          if-no-files-found: error
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: windows/target/clips
+      - name: Install a virtual audio cable
+        uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
+      - name: End-to-end test
+        timeout-minutes: 60
+        run: |
+          pip install --quiet pillow
+          $installer = Get-ChildItem target\installer\*.exe
+          python e2e/run.py $installer.FullName target/clips target/e2e --translate
+      - name: Test on an emulated processor without AVX
+        timeout-minutes: 15
+        run: |
+          $name = 'sde-external-10.8.0-2026-03-15-win'
+          curl.exe -fsSL --retry 5 -o "$env:RUNNER_TEMP\sde.tar.xz" "https://downloadmirror.intel.com/915934/$name.tar.xz"
+          7z x "$env:RUNNER_TEMP\sde.tar.xz" "-o$env:RUNNER_TEMP" | Out-Null
+          7z x "$env:RUNNER_TEMP\sde.tar" "-oC:\sde" | Out-Null
+          # A profile of its own for the app and the script.
+          $env:LOCALAPPDATA = New-Item "$env:RUNNER_TEMP\old-processor" -ItemType Directory
+          $exe = Resolve-Path target\release\masry-dictate.exe
+          python e2e/old_processor.py $exe "C:\sde\$name\sde.exe" target/e2e
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: end-to-end
+          path: windows/target/e2e
+
+  windows-models:
+    needs: windows-x64
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    # As in windows-arm.
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Masry-Dictate-Windows-installer
+          path: installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: clips
+      - name: Install a virtual audio cable
+        uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
+      - &quiet
+        name: Keep the runner's WSL prompt from taking the focus
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item $key -Force | Out-Null
+          # Windows starts this program, which exits at once, in place of wsl.exe.
+          Set-ItemProperty $key Debugger "$env:SystemRoot\System32\systray.exe"
+      - name: Use the large models
+        run: |
+          pip install --quiet pillow
+          $installer = Get-ChildItem installer\*.exe
+          python windows/e2e/models.py $installer.FullName clips e2e
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: end-to-end-models-${{ matrix.os }}
+          path: e2e
+
+  windows-arm:
+    needs: windows-x64
+    runs-on: windows-11-arm
+    # Informs only: other windows on this runner's desktop take the focus.
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Masry-Dictate-Windows-installer
+          path: installer
+      - uses: actions/download-artifact@v8
+        with:
+          name: clips
+          path: clips
+      - name: Install a virtual audio cable
+        uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
+      - *quiet
+      - name: End-to-end test
+        timeout-minutes: 45
+        run: |
+          pip install --quiet pillow
+          $installer = Get-ChildItem installer\*.exe
+          python windows/e2e/run.py $installer.FullName clips e2e --translate
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: end-to-end-arm
+          path: e2e
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    needs: windows-x64
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Masry-Dictate-Windows-installer
+          path: installer
+      - name: Add the installer to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          if ! gh release view "$TAG"; then
+            echo "::error::There is no release for the tag $TAG. release.yml creates it; run this again afterwards."
+            exit 1
+          fi
+          mv installer/*.exe Masry.Dictate.Windows.beta.Setup.exe
+          gh release upload "$TAG" Masry.Dictate.Windows.beta.Setup.exe

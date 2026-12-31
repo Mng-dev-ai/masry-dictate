@@ -1,0 +1,31 @@
+Masry Dictate for Windows includes or downloads the following third-party work.
+
+The models are downloaded only when you ask for them in Settings.
+
+TinyASR: https://huggingface.co/TelegramMessenger/TinyASR
+Cohere Transcribe 2 Nano: https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf
+Cohere Transcribe 2: https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf
+Cohere Transcribe Arabic: https://huggingface.co/handy-computer/cohere-transcribe-arabic-07-2026-gguf
+Under the Apache License 2.0, whose text is in LICENSE-tinyasr.txt.
+
+Nile-Chat 4B: https://huggingface.co/mradermacher/Nile-Chat-4B-GGUF
+Nile-Chat 12B: https://huggingface.co/mradermacher/Nile-Chat-12B-GGUF
+Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms
+
+The Rust standard library: https://github.com/rust-lang/rust
+Under the MIT License or the Apache License 2.0.
+
+The crates below are linked into masry-dictate.exe, each under the licence that follows its name. llama-cpp-sys-2 contains
+llama.cpp and ggml. transcribe-cpp-sys contains transcribe.cpp, ggml, miniz and Silero VAD, which are in transcribe.dll,
+ggml.dll, ggml-base.dll and ggml-cpu.dll.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}: {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}
