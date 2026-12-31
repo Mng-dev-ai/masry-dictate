@@ -276,6 +276,13 @@ impl App {
         }
     }
 
+    /// Puts back what the clipboard held before a paste, if that is still due.
+    pub fn restore_clipboard(&mut self) {
+        if let Some(saved) = self.saved_clipboard.take() {
+            clipboard::restore(self.window, saved);
+        }
+    }
+
     fn perform(&mut self, actions: Vec<Action>) {
         for action in actions {
             let now = Instant::now();
@@ -324,9 +331,7 @@ impl App {
                     Err(_) => self.flow.clipboard_busy(now),
                 },
                 Action::RestoreClipboard => {
-                    if let Some(saved) = self.saved_clipboard.take() {
-                        clipboard::restore(self.window, saved);
-                    }
+                    self.restore_clipboard();
                     Vec::new()
                 }
             };

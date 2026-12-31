@@ -165,6 +165,10 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
         }
         WM_TRAY if tray::opens_menu(lparam) => show_menu(window),
         WM_SHOW_SETTINGS => settings_window::show(None),
+        WM_CLOSE => {
+            with_app(App::restore_clipboard);
+            let _ = unsafe { DestroyWindow(window) };
+        }
         WM_DESTROY => {
             APP.set(None);
             unsafe { PostQuitMessage(0) };
@@ -188,7 +192,7 @@ fn show_menu(window: HWND) {
         }
         Some(Command::Settings(page)) => settings_window::show(page),
         Some(Command::Quit) => {
-            let _ = unsafe { DestroyWindow(window) };
+            let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
         None => {}
     }
