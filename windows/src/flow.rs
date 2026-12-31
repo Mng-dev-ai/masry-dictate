@@ -103,6 +103,13 @@ pub struct Target {
     pub modifier_down: bool,
 }
 
+impl Target {
+    /// Whether Ctrl+V sent now reaches the destination as such.
+    pub fn takes_paste(&self, destination: isize) -> bool {
+        self.foreground == destination && !self.modifier_down
+    }
+}
+
 /// What the app must do for the flow, in order.
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -124,7 +131,12 @@ pub enum Action {
         destination: isize,
     },
     Copy(String),
-    Paste(String),
+    /// Put the text on the clipboard, then call `paste_sent` or, if the destination can't take it any more,
+    /// `paste_abandoned`.
+    Paste {
+        text: String,
+        destination: isize,
+    },
     RestoreClipboard,
 }
 
@@ -159,7 +171,9 @@ enum Delivery {
         destination: isize,
         since: Instant,
     },
-    /// The clipboard is restored `RESTORE_DELAY` after `since`.
+    /// The text is being put on the clipboard.
+    Replacing,
+    /// Ctrl+V was sent at `since`; the clipboard is restored `RESTORE_DELAY` later.
     Pasting {
         since: Instant,
     },
@@ -345,17 +359,29 @@ impl Flow {
                 self.show(notice, now);
                 self.advance(now);
             } else {
-                self.delivery = Delivery::Pasting { since: now };
-                self.actions.push(Action::Paste(text));
+                self.actions.push(Action::Paste { text, destination: *destination });
+                self.delivery = Delivery::Replacing;
             }
         }
+        self.take_actions()
+    }
+
+    pub fn paste_sent(&mut self, now: Instant) {
+        self.delivery = Delivery::Pasting { since: now };
+    }
+
+    /// The text stays on the clipboard.
+    pub fn paste_abandoned(&mut self, now: Instant) -> Vec<Action> {
+        self.delivery = Delivery::None;
+        self.show(Notice::AppChanged, now);
+        self.advance(now);
         self.take_actions()
     }
 
     /// `Copy` or `Paste` couldn't open the clipboard.
     pub fn clipboard_busy(&mut self, now: Instant) -> Vec<Action> {
         self.show(Notice::ClipboardBusy, now);
-        if matches!(self.delivery, Delivery::Pasting { .. }) {
+        if matches!(self.delivery, Delivery::Replacing) {
             self.delivery = Delivery::None;
             self.advance(now);
         }
@@ -477,6 +503,10 @@ mod tests {
         ]
     }
 
+    fn paste(text: &str) -> Action {
+        Action::Paste { text: text.to_string(), destination: WINDOW }
+    }
+
     #[test]
     fn jobs_are_delivered_in_key_up_order_and_never_while_the_key_is_down() {
         let (mut flow, now) = (flow(), Instant::now());
@@ -496,12 +526,25 @@ mod tests {
         record(&mut flow, 0, now);
         record(&mut flow, 1, now);
         flow.transcribed(0, dictation("first"), now);
-        assert_eq!(flow.target(target(WINDOW), now), [Action::Paste("first".to_string())]);
+        assert_eq!(flow.target(target(WINDOW), now), [paste("first")]);
+        flow.paste_sent(now);
         assert_eq!(flow.transcribed(1, dictation("second"), now), []);
         assert_eq!(flow.tick(now + Duration::from_millis(499)), []);
         let mut expected = vec![Action::RestoreClipboard];
         expected.extend(delivery("second"));
         assert_eq!(flow.tick(now + RESTORE_DELAY), expected);
+    }
+
+    #[test]
+    fn the_restore_delay_counts_from_the_sent_paste() {
+        let (mut flow, now) = (flow(), Instant::now());
+        record(&mut flow, 0, now);
+        flow.transcribed(0, dictation("text"), now);
+        assert_eq!(flow.target(target(WINDOW), now), [paste("text")]);
+        let sent = now + RESTORE_DELAY + Duration::from_millis(100);
+        flow.paste_sent(sent);
+        assert_eq!(flow.tick(sent + Duration::from_millis(499)), []);
+        assert_eq!(flow.tick(sent + RESTORE_DELAY), [Action::RestoreClipboard]);
     }
 
     #[test]
