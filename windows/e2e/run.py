@@ -1,5 +1,8 @@
 """Drives the installed app on a Windows desktop: python run.py INSTALLER CLIPS_FOLDER OUTPUT_FOLDER [--translate]
 
+Only for a machine that is thrown away afterwards: it force-closes the programs in INTERRUPTING_PROGRAMS, turns
+microphone switches of Windows off and on, overwrites the clipboard and uninstalls the app.
+
 With --translate it also downloads the smallest translation model and uses it.
 
 The default playback device must be a virtual cable that feeds the default microphone.
@@ -940,19 +943,21 @@ class Desktop:
         window = wait_for(self.find_windows_settings, 30, "the button did not open the Windows settings")
         for name, switch in MICROPHONE_SWITCHES.items():
             wait_for(lambda: flip(switch), 30, f"the Windows settings did not show the switch {name!r}")
-            wait_for(lambda: status() == "Microphone access needed", 10, f"the app did not notice {name!r} being off")
-            wait_for(lambda: control_text(self.control(MICROPHONE_ACCESS)) == "Not allowed", 5,
-                     f"Permissions did not say that {name!r} is off")
-            focus(find_dialog(SETTINGS_TITLE), "Settings")
-            self.screenshot("settings-permissions-blocked")
-            send_key(self.key, True)
             try:
-                wait_for(lambda: (indicator() or "").startswith("Microphone blocked"), 5,
-                         f"the indicator did not say that the microphone is blocked by {name!r}")
-                notice = indicator()
+                wait_for(lambda: status() == "Microphone access needed", 10, f"the app did not notice {name!r} being off")
+                wait_for(lambda: control_text(self.control(MICROPHONE_ACCESS)) == "Not allowed", 5,
+                         f"Permissions did not say that {name!r} is off")
+                focus(find_dialog(SETTINGS_TITLE), "Settings")
+                self.screenshot("settings-permissions-blocked")
+                send_key(self.key, True)
+                try:
+                    wait_for(lambda: (indicator() or "").startswith("Microphone blocked"), 5,
+                             f"the indicator did not say that the microphone is blocked by {name!r}")
+                    notice = indicator()
+                finally:
+                    send_key(self.key, False)
             finally:
-                send_key(self.key, False)
-            require(flip(switch), f"the switch {name!r} is gone")
+                require(flip(switch), f"the switch {name!r} is gone")
             wait_for(lambda: status() == "Ready", 10, f"the app did not notice {name!r} being on again")
             passed(f"{name!r} turned off", f"Permissions said Not allowed, the indicator {notice!r}; Ready once on again")
         user32.PostMessageW(window, WM_CLOSE, 0, 0)
