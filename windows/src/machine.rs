@@ -60,8 +60,10 @@ pub fn processor() -> String {
     String::from_utf16_lossy(&processor[..length]).trim().to_string()
 }
 
-/// How many threads the Cohere and Nile-Chat models run on: about one per core, as two on one core don't help them.
+/// How many threads the Cohere and Nile-Chat models run on: about one per core, as two on one core don't help them. One
+/// processor stays free, because ggml's threads wait for each other in a busy loop: with a thread on every processor, one
+/// other busy program makes a translation take ten times as long.
 pub fn model_threads() -> i32 {
     let processors = thread::available_parallelism().map_or(1, usize::from);
-    (processors / 2).clamp(processors.min(4), 8) as i32
+    (processors / 2).clamp((processors - 1).clamp(1, 3), 8) as i32
 }
