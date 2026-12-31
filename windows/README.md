@@ -55,20 +55,21 @@ If the app in front changed while the text was being recognized, the text is cop
 
 | Speech model | Download | Memory | Text after letting go of the key, x64 | on ARM |
 | --- | --- | --- | --- | --- |
-| TinyASR Arabic | 32 MB | 0.1 GB | 0.1 to 0.7 s | 0.7 to 1.7 s |
-| Cohere Transcribe 2 Nano | 0.5 GB | 0.6 GB | 0.4 to 0.8 s | 2.1 to 2.3 s |
-| Cohere Transcribe 2 | 2.2 GB | 2.2 GB | 1.5 to 3.7 s | 9 to 13 s |
-| Cohere Transcribe Arabic | 2.2 GB | 3.3 GB | 1.6 to 3.5 s | 9 to 11 s |
+| TinyASR Arabic | 32 MB | 0.1 GB | 0.1 s | 1.0 to 1.2 s |
+| Cohere Transcribe 2 Nano | 0.5 GB | 0.6 GB | 0.5 s | 2.7 to 2.8 s |
+| Cohere Transcribe 2 | 2.2 GB | 2.2 GB | 3.1 to 3.4 s | 12 to 14 s |
+| Cohere Transcribe Arabic | 2.2 GB | 3.3 GB | 3.1 to 4.0 s | 11 to 12 s |
 
 | Translation model | Download | Memory it adds | Text after letting go of the key, x64 | on ARM |
 | --- | --- | --- | --- | --- |
-| Nile-Chat 4B (4-bit), after Nano | 2.3 GB | 2.4 GB | 1.6 to 3.2 s, once 8.3 s | 8 to 12 s |
-| Nile-Chat 4B (8-bit), after Transcribe Arabic | 3.8 GB | 3.9 GB | 3.5 to 6.5 s, the first up to 11 s | 18 to 25 s, the first up to 40 s |
-| Nile-Chat 12B, after Transcribe Arabic | 6.8 GB | 7.1 GB | 5.4 to 16 s, the first up to 19 s | 28 to 35 s |
+| Nile-Chat 4B (4-bit), after Nano | 2.3 GB | 2.4 GB | 1.7 to 1.8 s | 11 s |
+| Nile-Chat 4B (8-bit), after Transcribe Arabic | 3.8 GB | 3.9 GB | 6.4 s, the first 6.7 s | 23 s, the first 28 s |
+| Nile-Chat 12B, after Transcribe Arabic | 6.8 GB | 7.1 GB | 9.3 s, the first 15 s | 37 s, the first 43 s |
 
-The times are the range over several runs, for one short sentence of about 2 to 5 seconds, on GitHub's virtual machines
-with four processors. ARM means the x64 app under emulation in Windows 11 on ARM, where the Models tab marks every model
-but TinyASR and Nano as slow. The Models tab also shows which translation models suit the memory of your PC.
+The times are those of one run on GitHub's virtual machines with four processors, for a sentence of about 2 to 5 seconds.
+Machines of the same kind differ by up to a half, and other busy programs slow the models down. ARM means the x64 app under
+emulation in Windows 11 on ARM, where the Models tab marks every model but TinyASR and Nano as slow. The Models tab also
+shows which translation models suit the memory of your PC.
 
 The first download of a Nile-Chat model asks you to agree to the
 [Gemma Terms of Use](https://ai.google.dev/gemma/terms), which cover it.

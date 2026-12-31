@@ -100,7 +100,7 @@ pub static TRANSLATORS: [Model; 3] = [
         id: "mradermacher/Nile-Chat-12B-GGUF",
         name: "Nile-Chat 12B",
         short_name: "Nile-Chat 12B",
-        summary: "Best quality · 4 to 13 s per sentence",
+        summary: "Best quality · 4 to 8 s per sentence",
         memory: 7_400 * MB,
         runtime: Runtime::NileChat,
         files: &[ModelFile {

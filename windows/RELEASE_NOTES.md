@@ -23,7 +23,7 @@ cursor. Everything runs on your PC.
 
 **Known limits**
 
-- Every model except TinyASR Arabic needs a processor with AVX2, and is slow on ARM PCs: a translated sentence takes 8 to 40
+- Every model except TinyASR Arabic needs a processor with AVX2, and is slow on ARM PCs: a translated sentence takes 11 to 43
   seconds there.
 - The models run on the processor, so the large ones are slower than on a Mac. The
   [README](https://github.com/Mng-dev-ai/masry-dictate/blob/main/windows/README.md#models) has their sizes, memory and
