@@ -772,8 +772,8 @@ class Desktop:
         for name, switch in MICROPHONE_SWITCHES.items():
             wait_for(lambda: flip(switch), 30, f"the Windows settings did not show the switch {name!r}")
             wait_for(lambda: status() == "Microphone access needed", 10, f"the app did not notice {name!r} being off")
-            shown = control_text(self.control(MICROPHONE_ACCESS))
-            require(shown == "Not allowed", f"Permissions says {shown!r}")
+            wait_for(lambda: control_text(self.control(MICROPHONE_ACCESS)) == "Not allowed", 5,
+                     f"Permissions did not say that {name!r} is off")
             focus(find_dialog(SETTINGS_TITLE), "Settings")
             self.screenshot("settings-permissions-blocked")
             send_key(self.key, True)
@@ -785,7 +785,7 @@ class Desktop:
                 send_key(self.key, False)
             require(flip(switch), f"the switch {name!r} is gone")
             wait_for(lambda: status() == "Ready", 10, f"the app did not notice {name!r} being on again")
-            passed(f"{name!r} turned off", f"Permissions said {shown!r}, the indicator {notice!r}; Ready once on again")
+            passed(f"{name!r} turned off", f"Permissions said Not allowed, the indicator {notice!r}; Ready once on again")
         user32.PostMessageW(window, WM_CLOSE, 0, 0)
         self.close_settings()
 
